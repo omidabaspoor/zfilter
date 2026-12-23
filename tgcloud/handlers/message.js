@@ -58,7 +58,7 @@ export async function panelText(env = {}) {
   try { quality = await qualitySummary(env.QUALITY_DB); } catch { /* keep admin panel usable if D1 is briefly unavailable */ }
   const lastAt = last ? new Date(last.at * 1000).toISOString().slice(11, 16) + ' UTC' : '—';
   const testLine = test
-    ? `${fa(test.checked || 0)} بررسی · ${fa(test.activated || 0)} تازه‌فعال · ${fa(test.active || 0)} فعال · ${ago(test.at)}`
+    ? `${fa(test.checked || 0)} بررسی · ${fa(test.activated || 0)} تازه‌فعال · ${fa(test.active || 0)} آمادهٔ ارسال در ربات · ${ago(test.at)}`
     : '⏳ هنوز گزارش تستی ثبت نشده';
   const qualityLine = quality
     ? `${fa(quality.total)} در D1 · ${fa(quality.candidate)} منتظر/درحال بررسی · ${fa(quality.active)} فعال · ${fa(quality.dead)} مرده`

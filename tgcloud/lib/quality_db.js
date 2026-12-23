@@ -144,10 +144,10 @@ export async function qualityReadyRows(db, now = Math.floor(Date.now() / 1000), 
     FROM (
       SELECT hash,url,source,country,security,protocol,created_at AS t,last_latency_ms,last_success_at
       FROM quality_candidates
-      WHERE status='active' AND last_success_at >= ? AND next_check_at > ? AND (? - last_checked_at) >= 60
+      WHERE status='active' AND last_success_at >= ? AND next_check_at > ?
       ORDER BY COALESCE(last_latency_ms,120000) ASC,last_success_at DESC
       LIMIT ?
     )
-  `).bind(now - ACTIVE_TTL, now, now, Math.min(300, Math.max(1, limit))).all();
+  `).bind(now - ACTIVE_TTL, now, Math.min(300, Math.max(1, limit))).all();
   return results;
 }

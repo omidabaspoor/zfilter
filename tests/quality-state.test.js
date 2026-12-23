@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateQualityState, knownQualityHashes, recordQualityResults } from '../tgcloud/lib/quality_db.js';
+import { evaluateQualityState, knownQualityHashes, recordQualityResults, qualityReadyRows } from '../tgcloud/lib/quality_db.js';
 
 const base = {
   last_checked_at: 0, last_success_at: 0,
@@ -92,4 +92,18 @@ test('summarizes D1 quality states for the admin dashboard', async () => {
   assert.deepEqual(await qualitySummary(db), {
     total: 22, checks: 61, candidate: 17, active: 3, dead: 2, unsupported: 0,
   });
+});
+
+test('makes a newly active row available to the bot immediately', async () => {
+  const now = 1_800_000_000;
+  let sql = '';
+  const rows = [{ h: 'a'.repeat(32), url: 'vless://example', testedAt: now * 1000 }];
+  const db = {
+    prepare(query) {
+      sql = query;
+      return { bind(...values) { assert.deepEqual(values, [now - 8 * 60 * 60, now, 300]); return { async all() { return { results: rows }; } }; } };
+    },
+  };
+  assert.deepEqual(await qualityReadyRows(db, now), rows);
+  assert.equal(sql.includes('last_checked_at'), false);
 });

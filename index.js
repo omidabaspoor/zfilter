@@ -93,6 +93,12 @@ async function adminStatus(env) {
 }
 async function adminAction(body, env) {
   const action = body?.action;
+  if (action === 'sync_ready') {
+    if (!env.QUALITY_DB) throw new Error('D1 در دسترس نیست');
+    const rows = await qualityReadyRows(env.QUALITY_DB);
+    await readySet(rows);
+    return { message: `${rows.length} کانفیگ فعال با موفقیت برای ربات آماده شد`, result: { ready: rows.length } };
+  }
   if (action === 'harvest') {
     const r = await runHarvest(env);
     const at = Math.floor(Date.now() / 1000);
