@@ -1,28 +1,13 @@
 {
-	"name": "zfilter-bot",
-	"main": "index.js",
-	"compatibility_date": "2026-11-01",
-	"alias": {
-		"sdk": "./shim/sdk.js"
-	},
-	"kv_namespaces": [
-		{
-			"binding": "STORE",
-			"id": "4fed0c889b3b4b028db94e4863ad073c"
-		}
-	],
-	"triggers": {
-		"crons": [
-			"*/10 * * * *",
-			"30 9 * * *",
-			"30 17 * * *"
-		]
-	},
-	"d1_databases": [
-		{
-			"binding": "QUALITY_DB",
-			"database_name": "zfilter-quality",
-			"database_id": "bda9c1e4-5834-429c-9077-67fe3d11fb40"
-		}
-	]
+  "name": "zfilter-bot",
+  "main": "index.js",
+  "compatibility_date": "2026-11-01",
+  "alias": { "sdk": "./shim/sdk.js" },
+  "kv_namespaces": [
+    { "binding": "STORE", "id": "4fed0c889b3b4b028db94e4863ad073c" }
+  ],
+  "d1_databases": [
+    { "binding": "QUALITY_DB", "database_name": "zfilter-quality", "database_id": "bda9c1e4-5834-429c-9077-67fe3d11fb40" }
+  ],
+  "triggers": { "crons": ["*/10 * * * *", "30 9 * * *", "30 17 * * *"] }
 }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validateShareLink } from '../tgcloud/lib/quality.js';
-import { extractConfigs, rename, countryFrom, secFrom, nameFor } from '../tgcloud/lib/parse.js';
+import { SOURCES, extractConfigs, rename, countryFrom, secFrom, nameFor } from '../tgcloud/lib/parse.js';
 
 const uuid = '123e4567-e89b-12d3-a456-426614174000';
 const enc = value => Buffer.from(value, 'utf8').toString('base64url');
@@ -56,6 +56,13 @@ test('personalizes display names without changing proxy endpoints or credentials
   assert.equal(payload.ps.includes('ZFilter'), true);
   assert.equal(payload.add, 'edge.example.com');
   assert.equal(payload.id, uuid);
+});
+
+test('includes verified high-yield Alpha and public config feeds', () => {
+  const names = new Set(SOURCES.map(source => source.name));
+  for (const name of ['V2ray_Alpha', 'ProxyMtAlpha', 'V2rayConfigList', 'v2ray_free_conf']) {
+    assert.equal(names.has(name), true, name);
+  }
 });
 
 test('extracts supported families without truncating scheme prefixes', () => {

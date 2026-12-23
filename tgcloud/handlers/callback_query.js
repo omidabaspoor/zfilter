@@ -65,7 +65,8 @@ async function gate(chatId, uid) {
 async function showPicker(chatId) {
   await api.sendMessage({
     chat_id: chatId,
-    text: 'کدوم اینترنت رو بیشتر استفاده می‌کنی؟ 📶\nبر اساس تجربه بقیه، بهترین‌ها رو برات می‌فرستیم:',
+    text: '📶 <b>اپراتورت رو انتخاب کن</b>\n\nاین انتخاب کمک می‌کنه بازخورد اتصال هر شبکه رو بهتر مرتب کنیم. اگر مطمئن نیستی، «فرقی نداره» رو بزن.',
+    parse_mode: 'HTML',
     reply_markup: { inline_keyboard: operatorKeyboard() },
   });
 }
@@ -196,7 +197,7 @@ export default async function (cb, ctx) {
 
     if (what === 'refresh' || what === 'panel') {
       await answer('🔄');
-      await edit(await panelText());
+      await edit(await panelText(ctx?.env || {}));
       return;
     }
     if (what === 'stats') {
@@ -205,7 +206,7 @@ export default async function (cb, ctx) {
         await api.editMessageText({
           chat_id: chatId,
           message_id: cb.message?.message_id,
-          text: await statsText(),
+          text: await statsText(ctx?.env || {}),
           parse_mode: 'HTML',
           reply_markup: { inline_keyboard: [[{ text: '↩️ بازگشت به پنل', callback_data: 'admin:panel' }]] },
         });
@@ -225,7 +226,7 @@ export default async function (cb, ctx) {
         `⚙️ موتورهای ارزیابی: <b>${htmlEscape(t.engine || 'sing-box + Xray')}</b>`,
         `🕘 آخرین گزارش: ${agoTxt(t.at)}`,
         '',
-        '<i>جست‌وجوی منابع هر ۱۰ دقیقه برنامه‌ریزی شده؛ تست صف هر ۱۵ دقیقه و بازآزمایی فعال‌ها حدود هر ۶ ساعت است. زمان‌بندی تضمین لحظه‌ای ندارد.</i>',
+        '<i>برداشت منابع هر ۱۰ دقیقه؛ تست صف تقریباً هر ۵ دقیقه؛ هر کانفیگ برای تأیید به دو بررسی جدا نیاز دارد. زمان‌بندی ممکن است کمی تأخیر داشته باشد.</i>',
         '━━━━━━━━━━━━━━',
       ].join('\n');
       try {
@@ -251,7 +252,7 @@ export default async function (cb, ctx) {
       try { r = await postToChannel(); }
       catch (e) { r = { ok: false, why: 'سهمیه روزانه تمومه — تا ~۳ بامداد ⏳' }; }
       await answer(r.ok ? `✅ ${fa(r.n)} کانفیگ پست شد` : `❌ ${r.why}`);
-      if (r.ok) await edit(await panelText()).catch(() => {});
+      if (r.ok) await edit(await panelText(ctx?.env || {})).catch(() => {});
       return;
     }
     if (what === 'harvest') {
@@ -259,8 +260,8 @@ export default async function (cb, ctx) {
       let r;
       try { r = await runHarvest(ctx?.env || {}); }
       catch (e) { await answer('⏳ سهمیه روزانه تمومه — تا ~۳ بامداد دوباره بیا'); return; }
-      await kv.set('zf:lastHarvest', { at: Math.floor(Date.now() / 1000), total: r.total, fresh: r.fresh });
-      await edit(await panelText()).catch(() => {});
+      await kv.set('zf:lastHarvest', { at: Math.floor(Date.now() / 1000), total: r.total, fresh: r.fresh, left: r.left, extracted: r.extracted, qualityInserted: r.qualityInserted, results: r.results });
+      await edit(await panelText(ctx?.env || {})).catch(() => {});
       return;
     }
     if (what === 'pool') {

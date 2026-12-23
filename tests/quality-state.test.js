@@ -81,3 +81,15 @@ test('clamps untrusted latency and strips unsafe diagnostic text', () => {
   assert.equal(result.latency, 120_000);
   assert.equal(result.reason.includes('<'), false);
 });
+
+test('summarizes D1 quality states for the admin dashboard', async () => {
+  const { qualitySummary } = await import('../tgcloud/lib/quality_db.js');
+  const db = { prepare() { return { async all() { return { results: [
+    { status: 'candidate', count: 17, checks: 40 },
+    { status: 'active', count: 3, checks: 12 },
+    { status: 'dead', count: 2, checks: 9 },
+  ] }; } }; } };
+  assert.deepEqual(await qualitySummary(db), {
+    total: 22, checks: 61, candidate: 17, active: 3, dead: 2, unsupported: 0,
+  });
+});

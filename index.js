@@ -8,6 +8,7 @@ import { postToChannel } from './tgcloud/lib/channel.js';
 import { runSeed } from './tgcloud/lib/seed.js';
 import { extractConfigs, formatPost, rename, keyOf, countryFrom, secFrom, CHAT_ID, CHANNEL_USERNAME } from './tgcloud/lib/parse.js';
 import { validateShareLink } from './tgcloud/lib/quality.js';
+import { CHANNEL_PROMO_TEXT, CHANNEL_PROMO_KEYBOARD, CHANNEL_EDUCATION_POSTS } from './tgcloud/lib/channel_content.js';
 
 function boot(env, origin) { setKV(env.STORE); setBotToken(env.BOT_TOKEN || ''); if (origin) setOrigin(origin); }
 function json(o, status = 200) { return new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } }); }
@@ -181,10 +182,25 @@ export default {
         if (u.searchParams.get('k') !== env.TEST_KEY) return new Response('no', { status: 403 });
         const job = u.searchParams.get('job');
         let r;
-        if (job === 'harvest') { r = await runHarvest(env); await kv.set('zf:lastHarvest', { at: Math.floor(Date.now() / 1000), total: r.total, fresh: r.fresh }); }
+        if (job === 'harvest') { r = await runHarvest(env); await kv.set('zf:lastHarvest', { at: Math.floor(Date.now() / 1000), total: r.total, fresh: r.fresh, left: r.left, extracted: r.extracted, qualityInserted: r.qualityInserted, results: r.results }); }
         else if (job === 'post') r = await postToChannel();
         else if (job === 'seed') r = await runSeed();
         else if (job === 'fixlast') r = await fixLastPosts();
+        else if (job === 'promopreview') r = { text: CHANNEL_PROMO_TEXT, keyboard: CHANNEL_PROMO_KEYBOARD };
+        else if (job === 'promopost') {
+          const sent = await api.sendMessage({ chat_id: CHAT_ID, text: CHANNEL_PROMO_TEXT, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: CHANNEL_PROMO_KEYBOARD });
+          r = { ok: true, message_id: sent?.message_id };
+        }
+        else if (job === 'refreshguides') {
+          const results = [];
+          for (const post of CHANNEL_EDUCATION_POSTS) {
+            try {
+              await api.editMessageText({ chat_id: CHAT_ID, message_id: post.message_id, text: post.text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: post.keyboard });
+              results.push({ message_id: post.message_id, ok: true });
+            } catch (e) { results.push({ message_id: post.message_id, ok: false, error: String(e) }); }
+          }
+          r = { results };
+        }
         else r = { err: 'unknown job' };
         return json(r);
       }
@@ -201,7 +217,7 @@ export default {
       try {
         if (event.cron.indexOf('*/10') !== -1) {
           const r = await runHarvest(env);
-          await kv.set('zf:lastHarvest', { at: Math.floor(Date.now() / 1000), total: r.total, fresh: r.fresh });
+          await kv.set('zf:lastHarvest', { at: Math.floor(Date.now() / 1000), total: r.total, fresh: r.fresh, left: r.left, extracted: r.extracted, qualityInserted: r.qualityInserted, results: r.results });
           console.log('harvest', r.total, r.fresh);
         } else {
           const r = await postToChannel();

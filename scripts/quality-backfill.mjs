@@ -3,8 +3,9 @@ import { validateShareLink } from '../tgcloud/lib/quality.js';
 
 const WORKER_URL = process.env.WORKER_URL?.replace(/\/$/, '');
 const TOKEN = process.env.WORKER_TEST_KEY;
-const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
-const SOURCE_CONCURRENCY = 3;
+const MAX_SOURCE_BYTES = 3 * 1024 * 1024;
+const MAX_CONFIGS_PER_SOURCE = 300;
+const SOURCE_CONCURRENCY = 8;
 
 async function mapLimit(items, limit, fn) {
   const out = new Array(items.length);
@@ -46,7 +47,8 @@ async function collect(source) {
     const res = await fetch(url, { signal: AbortSignal.timeout(12000), headers: { accept: 'text/html,text/plain;q=0.9,*/*;q=0.1' } });
     if (!res.ok) return { source: source.name, urls: [], error: `http_${res.status}` };
     const text = await readLimited(res);
-    const unique = new Set(extractConfigs(text));
+    // Cap each feed so a giant static mirror cannot swamp D1 or the live Telegram feeds.
+    const unique = [...new Set(extractConfigs(text))].slice(0, MAX_CONFIGS_PER_SOURCE);
     const urls = [];
     for (const link of unique) if (validateShareLink(link).ok) urls.push(link);
     return { source: source.name, urls };

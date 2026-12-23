@@ -12,7 +12,7 @@
    WORKER_URL = https://zfilter-bot.omidabaspor182.workers.dev
    WORKER_TEST_KEY = کلید Runner که در مرحله ۲ دیدی
 
-۵) در GitHub → Actions، اول «Import historical candidates» را باز کن و Run workflow را یک‌بار بزن تا لینک‌های موجود دوباره وارد صف تست شوند. بعد «Quality probe» را یک‌بار دستی اجرا کن؛ بعدش خودش هر ۱۵ دقیقه نوبت می‌گیرد.
+۵) در GitHub → Actions، اول «Import historical candidates» را باز کن و Run workflow را یک‌بار بزن تا کانفیگ‌های منابع دوباره وارد صف تست شوند. بعد «Quality probe» را یک‌بار دستی اجرا کن؛ بعدش طبق زمان‌بندی هر ۵ دقیقه اجرا می‌شود (ممکن است GitHub کمی تأخیر داشته باشد).
 
 نکته: خود لینک‌ها و رمزهای داخلشان در log چاپ نمی‌شوند و به مخزن عمومی فرستاده نمی‌شوند؛ runner آن‌ها را موقتاً برای تست می‌گیرد. اگر خطا دیدی، فقط متن خطا را بفرست و Secretها را نفرست.
 

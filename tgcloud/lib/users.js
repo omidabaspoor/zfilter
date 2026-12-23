@@ -16,6 +16,7 @@ export function operatorKeyboard() {
     [{ text: OPERATORS[0].label, callback_data: 'op:mci' }, { text: OPERATORS[1].label, callback_data: 'op:irancell' }],
     [{ text: OPERATORS[2].label, callback_data: 'op:rightel' }, { text: OPERATORS[3].label, callback_data: 'op:mtc' }],
     [{ text: OPERATORS[4].label, callback_data: 'op:any' }],
+    [{ text: '🏠 منوی اصلی', callback_data: 'menu' }],
   ];
 }
 
@@ -64,9 +65,15 @@ function b64url(s) {
 
 export function startKeyboard() {
   return [
-    [{ text: '🎁 دریافت کانفیگ رایگان', callback_data: 'g' }],
-    [{ text: '📲 دانلود برنامه‌ها', callback_data: 'apps' }, { text: '📚 آموزش اتصال', callback_data: 'guides' }],
-    [{ text: '📢 کانال Z Filter', url: 'https://t.me/Zfilterng' }],
+    [{ text: '🎁 گرفتن کانفیگ رایگان', callback_data: 'g' }],
+    [
+      { text: '📲 انتخاب برنامه', callback_data: 'apps' },
+      { text: '📚 آموزش اتصال', callback_data: 'guides' },
+    ],
+    [
+      { text: '📢 کانال', url: 'https://t.me/Zfilterng' },
+      { text: '💬 پشتیبانی', url: 'https://t.me/Z_filterr' },
+    ],
   ];
 }
 

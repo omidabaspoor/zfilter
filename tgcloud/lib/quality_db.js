@@ -1,9 +1,27 @@
 const MAX_BATCH = 40;
 const ACTIVE_TTL = 8 * 60 * 60;
 const RECHECK_ACTIVE = 6 * 60 * 60;
-const RECHECK_CANDIDATE = 15 * 60;
+// Keep the two independent successful probes >=60s apart (enforced in the
+// state machine), but retry a first-pass candidate in five minutes instead of 15.
+const RECHECK_CANDIDATE = 5 * 60;
 const RECHECK_DEAD = 6 * 60 * 60;
 const TRUST_WINDOW = 24 * 60 * 60;
+
+export async function qualitySummary(db) {
+  if (!db) return null;
+  const { results = [] } = await db.prepare(`
+    SELECT status, COUNT(*) AS count, COALESCE(SUM(total_checks),0) AS checks
+    FROM quality_candidates GROUP BY status
+  `).all();
+  const summary = { total: 0, checks: 0, candidate: 0, active: 0, dead: 0, unsupported: 0 };
+  for (const row of results) {
+    const n = Number(row.count) || 0;
+    summary.total += n;
+    summary.checks += Number(row.checks) || 0;
+    if (Object.hasOwn(summary, row.status)) summary[row.status] = n;
+  }
+  return summary;
+}
 
 export async function knownQualityHashes(db, hashes) {
   const known = new Set();
@@ -46,6 +64,7 @@ export async function claimQualityBatch(db, { now = Math.floor(Date.now() / 1000
     WHERE status IN ('candidate','active','dead')
       AND next_check_at <= ? AND claim_until <= ?
     ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'candidate' THEN 1 ELSE 2 END,
+      CASE WHEN total_checks > 0 THEN 0 ELSE 1 END,
       next_check_at ASC, created_at DESC
     LIMIT ?
   `).bind(now, now, safeLimit * 3).all();

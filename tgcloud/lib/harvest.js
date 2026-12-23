@@ -4,9 +4,12 @@ import { validateShareLink } from './quality.js';
 import { poolIndex, poolSetIndex, poolCache, poolSetCache, readyGet, sha } from './store.js';
 import { insertQualityCandidates, knownQualityHashes } from './quality_db.js';
 
-const SOURCE_TIMEOUT_MS = 9000;
-const SOURCE_MAX_BYTES = 1536 * 1024;
-const SOURCE_CONCURRENCY = 3;
+const SOURCE_TIMEOUT_MS = 8000;
+const SOURCE_MAX_BYTES = 2 * 1024 * 1024;
+const MAX_CONFIGS_PER_SOURCE = 300;
+// Fetch public feeds in parallel so harvest latency is bounded by the slowest
+// source batch, not several sequential groups of three.
+const SOURCE_CONCURRENCY = 8;
 
 async function mapLimit(items, limit, fn) {
   const out = new Array(items.length);
@@ -56,15 +59,18 @@ export async function runHarvest(env = {}) {
       });
       if (!res.ok) return { src: s.name, urls: [], err: `http_${res.status}` };
       const text = await readTextLimited(res);
-      const extracted = [...new Set(extractConfigs(text))];
+      const allExtracted = [...new Set(extractConfigs(text))];
+      // Public mirrors can contain many thousands of old rows. Keep a fresh,
+      // bounded sample per source so one giant list cannot starve Telegram feeds.
+      const sample = allExtracted.slice(0, MAX_CONFIGS_PER_SOURCE);
       const accepted = [];
       const rejected = {};
-      for (const url of extracted) {
+      for (const url of sample) {
         const q = validateShareLink(url);
         if (q.ok) accepted.push({ url, protocol: q.protocol });
         else rejected[q.reason] = (rejected[q.reason] || 0) + 1;
       }
-      return { src: s.name, urls: accepted, extracted: extracted.length, rejected };
+      return { src: s.name, urls: accepted, extracted: allExtracted.length, sampled: sample.length, rejected };
     } catch (e) {
       return { src: s.name, urls: [], err: String(e) };
     }

@@ -3,7 +3,8 @@ import { adminsGet, adminsPut, poolIndex, countersGet, readyGet } from '../lib/s
 import { operatorKeyboard, startKeyboard } from '../lib/users.js';
 import { postToChannel } from '../lib/channel.js';
 import { runHarvest } from '../lib/harvest.js';
-import { SOURCES, fa } from '../lib/parse.js';
+import { SOURCES, fa, htmlEscape } from '../lib/parse.js';
+import { qualitySummary } from '../lib/quality_db.js';
 
 const OWNER = 'omid_abbaspoorr';
 const EXTRA_ADMINS = ['yasinbeigy']; // آیدی‌های ادمین اضافه (بدون نیاز به KV)
@@ -43,7 +44,7 @@ function ago(ts) {
   return fa(Math.floor(sec / 86400)) + ' روز پیش';
 }
 
-export async function panelText() {
+export async function panelText(env = {}) {
   const idx = await poolIndex();
   const ready = await readyGet();
   const c = await countersGet();
@@ -51,67 +52,79 @@ export async function panelText() {
   const test = await kv.get('zf:lastTest');
   const admins = await adminsGet();
   const nAdmins = Object.keys(admins).length;
-  const rate = c.ok + c.fail ? Math.round(100 * c.ok / (c.ok + c.fail)) : 0;
+  const votes = (c.ok || 0) + (c.fail || 0);
+  let quality = null;
+  try { quality = await qualitySummary(env.QUALITY_DB); } catch { /* keep admin panel usable if D1 is briefly unavailable */ }
   const lastAt = last ? new Date(last.at * 1000).toISOString().slice(11, 16) + ' UTC' : '—';
   const testLine = test
-    ? `${fa(test.active || 0)} فعال · ${fa(test.checked || 0)} بررسی‌شده در نوبت اخیر · ${ago(test.at)}`
+    ? `${fa(test.checked || 0)} بررسی · ${fa(test.activated || 0)} تازه‌فعال · ${fa(test.active || 0)} فعال · ${ago(test.at)}`
     : '⏳ هنوز گزارش تستی ثبت نشده';
+  const qualityLine = quality
+    ? `${fa(quality.total)} در D1 · ${fa(quality.candidate)} منتظر/درحال بررسی · ${fa(quality.active)} فعال · ${fa(quality.dead)} مرده`
+    : `D1 در دسترس نیست؛ KV cache: ${fa(ready ? ready.length : 0)}`;
+  const harvestLine = last
+    ? `${fa(last.fresh || 0)} تازه · ${fa(last.qualityInserted || 0)} وارد صف D1 · ${fa(last.left || 0)} باقی‌ماندهٔ دور · ${ago(last.at)}`
+    : 'هنوز اجرا نشده';
+  const sourceLine = last?.results?.length ? last.results.slice(0, 6).join(' · ') : 'نتیجهٔ منبع‌ها ثبت نشده';
   return [
-    '🎛 <b>پنل مدیریت Z Filter</b>',
-    '━━━━━━━━━━━━━━',
+    '⚡ <b>Z FILTER | پنل عملیات</b>',
+    '━━━━━━━━━━━━━━━━━━',
     '',
-    `📦 فهرست KV اخیر: <b>${fa(idx.length)}</b> (حداکثر ۵۰۰۰)`,
-    `🧪 کانفیگ <b>فعال و تست‌شده:</b> <b>${fa(ready ? ready.length : 0)}</b>`,
-    `🔬 آخرین تست: <i>${testLine}</i>`,
+    '🧺 <b>مخزن و کیفیت</b>',
+    `• KV index: <b>${fa(idx.length)}</b> / سقف ۵۰۰۰ (شاخص قدیمی)`,
+    `• D1: <b>${qualityLine}</b>`,
+    `• آخرین دور تست: <i>${testLine}</i>`,
     '',
-    `📤 پست‌های کانال: <b>${fa(c.posts || 0)}</b>`,
-    `🎁 درخواست کاربران امروز: <b>${fa(c.reqs || 0)}</b>`,
-    `📈 نرخ وصل: <b>${fa(rate)}٪</b> <i>(✅ ${fa(c.ok || 0)} / ❌ ${fa(c.fail || 0)})</i>`,
-    `🕐 آخرین شارژ مخزن: <b>${lastAt}</b>`,
-    `📡 منابع: <b>${fa(SOURCES.length)} منبع</b>`,
-    `👥 مدیران: <b>${fa(nAdmins)}</b>`,
-    '━━━━━━━━━━━━━━',
+    '📡 <b>برداشت از منبع‌ها</b>',
+    `• ${harvestLine}`,
+    `• ${sourceLine}`,
     '',
-    '<i>برای تازه‌سازی آمار: 🔄 به‌روزرسانی</i>',
+    '📊 <b>فعالیت</b>',
+    `• پست کانال: <b>${fa(c.posts || 0)}</b> · درخواست امروز: <b>${fa(c.reqs || 0)}</b>`,
+    `• بازخورد اتصال: ✅ ${fa(c.ok || 0)} · ❌ ${fa(c.fail || 0)} · ${fa(votes)} رأی (نمونه کوچک؛ نه نرخ تضمینی)`,
+    `• مدیران: <b>${fa(nAdmins)}</b> · آخرین برداشت: <b>${lastAt}</b>`,
+    '━━━━━━━━━━━━━━━━━━',
+    '<i>زمان‌بندی خودکار ممکن است چند دقیقه تأخیر داشته باشد؛ برای جزئیات از دکمه‌های پایین استفاده کن.</i>',
   ].join('\n');
 }
 
 export function panelKeyboard() {
   return [
-    [{ text: '📤 پست فوری', callback_data: 'admin:post' }, { text: '📥 شارژ مخزن', callback_data: 'admin:harvest' }],
-    [{ text: '📊 آمار کامل', callback_data: 'admin:stats' }, { text: '🧪 وضعیت تست', callback_data: 'admin:test' }],
-    [{ text: '👥 مدیران', callback_data: 'admin:admins' }, { text: '🔄 به‌روزرسانی', callback_data: 'admin:refresh' }],
-    [{ text: '🎁 تجربه جریان کاربر', callback_data: 'admin:user' }],
+    [{ text: '📥 برداشت منابع', callback_data: 'admin:harvest' }, { text: '🧪 وضعیت تست', callback_data: 'admin:test' }],
+    [{ text: '📤 پست کانال', callback_data: 'admin:post' }, { text: '📊 آمار دقیق', callback_data: 'admin:stats' }],
+    [{ text: '👥 مدیران', callback_data: 'admin:admins' }, { text: '🔄 تازه‌سازی', callback_data: 'admin:refresh' }],
+    [{ text: '👁 پیش‌نمایش کاربر', callback_data: 'admin:user' }],
   ];
 }
 
-export async function statsText() {
+export async function statsText(env = {}) {
   const idx = await poolIndex();
   const ready = await readyGet();
   const c = await countersGet();
   const test = await kv.get('zf:lastTest');
-  const rate = c.ok + c.fail ? Math.round(100 * c.ok / (c.ok + c.fail)) : 0;
+  const votes = (c.ok || 0) + (c.fail || 0);
+  let quality = null;
+  try { quality = await qualitySummary(env.QUALITY_DB); } catch { /* report the KV fallback */ }
 
   return [
-    '📊 <b>آمار کامل Z Filter</b>',
-    '━━━━━━━━━━━━━━',
+    '📊 <b>گزارش دقیق Z Filter</b>',
+    '━━━━━━━━━━━━━━━━━━',
     '',
-    '📦 <b>مخزن</b>',
-    `   فهرست KV اخیر (حداکثر ۵۰۰۰): ${fa(idx.length)}`,
-    `   فعال و تست‌شده: ${fa(ready ? ready.length : 0)}`,
-    test ? `   بررسی‌شده در آخرین نوبت: ${fa(test.checked || 0)} · تأییدشده: ${fa(test.activated || 0)}` : '   تست: هنوز گزارش نشده',
+    '🧺 <b>مخزن</b>',
+    `• شاخص KV: ${fa(idx.length)} / ۵۰۰۰ (سقف؛ آمار کل نیست)`,
+    quality ? `• D1 کل: ${fa(quality.total)} · صف: ${fa(quality.candidate)} · فعال: ${fa(quality.active)} · ناموفق نهایی: ${fa(quality.dead)}` : `• D1 در دسترس نیست · cache فعال: ${fa(ready ? ready.length : 0)}`,
+    quality ? `• اجرای موتور روی کاندیدها: ${fa(quality.checks)} بررسی تجمعی` : '',
+    test ? `• آخرین نوبت: ${fa(test.checked || 0)} بررسی · ${fa(test.activated || 0)} تازه‌فعال · ${fa(test.active || 0)} فعال · ${ago(test.at)}` : '• تست: هنوز گزارشی ثبت نشده',
     '',
-    '📈 <b>عملکرد</b>',
-    `   نرخ وصل کاربران: ${fa(rate)}٪`,
-    `   وصل: ${fa(c.ok || 0)} · ناموفق: ${fa(c.fail || 0)}`,
-    `   درخواست امروز: ${fa(c.reqs || 0)}`,
-    `   پست‌های کانال: ${fa(c.posts || 0)}`,
+    '👥 <b>بازخورد کاربران</b>',
+    `• ✅ وصل: ${fa(c.ok || 0)} · ❌ ناموفق: ${fa(c.fail || 0)} · ${fa(votes)} رأی ثبت‌شده (نمونه کوچک؛ تضمین نیست)`,
+    `• درخواست امروز: ${fa(c.reqs || 0)} · پست‌های کانال: ${fa(c.posts || 0)}`,
     '',
-    '📡 <b>زیرساخت</b>',
-    `   منابع: ${fa(SOURCES.length)} کانال`,
-    `   پست‌ها: روزی ۲ بار (۱۳:۰۰ و ۲۱:۰۰ تهران)`,
-    `   جست‌وجو: هر ۱۰ دقیقه برنامه‌ریزی‌شده · تست صف: حدود هر ۱۵ دقیقه · بازآزمایی فعال‌ها: حدود هر ۶ ساعت`,
-    '━━━━━━━━━━━━━━',
+    '⚙️ <b>زمان‌بندی</b>',
+    `• منبع‌ها: ${fa(SOURCES.length)} کانال/فید`,
+    '• برداشت: هر ۱۰ دقیقه · تست کاندیدها: هر ۵ دقیقه · بازآزمایی فعال‌ها: حدود هر ۶ ساعت',
+    '• هر کاندید برای فعال‌شدن به دو بررسی موفقِ جدا از هم نیاز دارد.',
+    '━━━━━━━━━━━━━━━━━━',
   ].filter(x => x !== '').join('\n');
 }
 
@@ -120,11 +133,18 @@ export function testText() {
 }
 
 const WELCOME_USER = (name) => [
-  `سلام ${name} 👋`,
+  `سلام ${htmlEscape(name)} 👋`,
   '',
-  '<b>Z Filter</b> · کانفیگ رایگان، برنامه‌ها و آموزش اتصال.',
+  'به <b>Z Filter</b> خوش اومدی ⚡',
+  'کانفیگ‌های عمومی، راهنمای نصب و دریافت مرحله‌به‌مرحله.',
   '',
-  'از منوی پایین یکی رو انتخاب کن.',
+  '🎁 دریافت کانفیگ: اپراتورت رو انتخاب کن؛ اگر گزینهٔ تست‌شده‌ای موجود باشه می‌فرستیم.',
+  '📲 انتخاب برنامه: لینک‌های دانلود رسمی.',
+  '📚 آموزش اتصال: مراحل ساده برای دستگاهت.',
+  '',
+  '⚠️ سرور عمومی ممکنه موقت یا برای بعضی اپراتورها نامناسب باشه؛ برای بانک، پرداخت و اطلاعات حساس ازش استفاده نکن.',
+  '',
+  'از دکمه‌های پایین شروع کن 👇',
 ].join('\n');
 
 export default async function (message, ctx) {
@@ -137,7 +157,7 @@ export default async function (message, ctx) {
     if (await isAdmin(from)) {
       await ensureAdminCmds(from);
       try {
-        await api.sendMessage({ chat_id: message.chat.id, text: await panelText(), parse_mode: 'HTML', reply_markup: { inline_keyboard: panelKeyboard() } });
+        await api.sendMessage({ chat_id: message.chat.id, text: await panelText(ctx?.env || {}), parse_mode: 'HTML', reply_markup: { inline_keyboard: panelKeyboard() } });
       } catch (e) {
         console.error('panel send', String(e));
         await api.sendMessage({ chat_id: message.chat.id, text: '🎛 پنل مدیریت Z Filter\n\nدکمه‌ها: /panel\nخطا در آمار: ' + String(e).slice(0, 100) }).catch(() => {});
@@ -147,7 +167,7 @@ export default async function (message, ctx) {
     if (payload === 'free') {
       await api.sendMessage({
         chat_id: message.chat.id,
-        text: 'اینترنتت چیه؟ 📶\n(بر اساس تجربه کاربرها بهترین‌ها رو برات میفرستیم)',
+        text: '📶 اپراتورت رو انتخاب کن\n\nاین انتخاب کمک می‌کنه بازخورد اتصال هر شبکه رو بهتر مرتب کنیم. اگر مطمئن نیستی، «فرقی نداره» رو بزن.',
         reply_markup: { inline_keyboard: operatorKeyboard() },
       });
       return;
@@ -164,7 +184,7 @@ export default async function (message, ctx) {
   if (await isAdmin(from)) {
     await ensureAdminCmds(from);
     if (cmd === '/panel') {
-      await api.sendMessage({ chat_id: message.chat.id, text: await panelText(), parse_mode: 'HTML', reply_markup: { inline_keyboard: panelKeyboard() } });
+      await api.sendMessage({ chat_id: message.chat.id, text: await panelText(ctx?.env || {}), parse_mode: 'HTML', reply_markup: { inline_keyboard: panelKeyboard() } });
       return;
     }
     if (cmd === '/postnow') {
@@ -177,7 +197,7 @@ export default async function (message, ctx) {
     if (cmd === '/harvestnow') {
       await api.sendMessage({ chat_id: message.chat.id, text: '⏳ دارم شارژ میکنم…' });
       const r = await runHarvest(ctx?.env || {});
-      await kv.set('zf:lastHarvest', { at: Math.floor(Date.now() / 1000), total: r.total, fresh: r.fresh });
+      await kv.set('zf:lastHarvest', { at: Math.floor(Date.now() / 1000), total: r.total, fresh: r.fresh, left: r.left, extracted: r.extracted, qualityInserted: r.qualityInserted, results: r.results });
       await api.sendMessage({ chat_id: message.chat.id, text: `✅ مخزن: ${fa(r.total)} کانفیگ (${fa(r.fresh)} تازه)\n${r.results.join('\n')}` });
       return;
     }

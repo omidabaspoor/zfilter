@@ -5,6 +5,9 @@ export const SOURCES = [
   // Source order matters: harvest gives the first 200 fresh rows priority.
   // Prefer Telegram channels first; public text mirrors are only a last resort.
   { name: 'V2ray_Alpha',        type: 'tg' },
+  { name: 'ProxyMtAlpha',       type: 'tg' },
+  { name: 'V2rayConfigList',    type: 'tg' },
+  { name: 'v2ray_free_conf',    type: 'tg' },
   { name: 'ConfigV2rayNG',      type: 'tg' },
   { name: 'v2ray_configs_pool', type: 'tg' },
   { name: 'V2rayProtocol',      type: 'tg' },

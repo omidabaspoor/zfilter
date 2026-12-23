@@ -350,6 +350,19 @@ if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
     });
     if (!res.ok) throw new Error(`report_api_${res.status}`);
     const summary = await res.json();
-    console.log(JSON.stringify({ checked: summary.updated, activated: summary.activated, active: summary.active }));
+    const outcomes = {};
+    const reasons = {};
+    for (const report of reports) {
+      const pair = `${report.singbox}/${report.xray}`;
+      outcomes[pair] = (outcomes[pair] || 0) + 1;
+      if (report.reason) reasons[report.reason] = (reasons[report.reason] || 0) + 1;
+    }
+    console.log(JSON.stringify({
+      checked: summary.updated,
+      activated: summary.activated,
+      active: summary.active,
+      outcomes,
+      reasons,
+    }));
   } catch (e) { console.error('Could not submit test results:', e.message); process.exit(1); }
 }
