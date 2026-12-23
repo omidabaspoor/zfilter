@@ -1,0 +1,26 @@
+name: Import historical candidates
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zfilter-quality-probe
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Import public-source candidates without logging links
+        env:
+          WORKER_URL: ${{ secrets.WORKER_URL }}
+          WORKER_TEST_KEY: ${{ secrets.WORKER_TEST_KEY }}
+        run: node scripts/quality-backfill.mjs

@@ -1,0 +1,14 @@
+راهنمای انتشار Worker ربات Z Filter
+
+قبل از شروع: هر توکنی که در چت فرستاده شده را در Cloudflare لغو (Revoke) کن. توکن تازه را هیچ‌جا در چت نفرست.
+
+۱) فایل ZIP را Extract کن.
+۲) در Cloudflare Dashboard > Profile > API Tokens، یک توکن بساز. قالب Edit Cloudflare Workers را انتخاب کن و فقط اکانت موردنظر را مجاز کن. اگر قالب موجود نبود، حداقل دسترسی Account > Workers Scripts > Edit را بده.
+۳) Account ID را از صفحه Overview همان اکانت کپی کن.
+۴) ویندوز: داخل پوشه‌ی استخراج‌شده، PowerShell را باز کن و اجرا کن: powershell -ExecutionPolicy Bypass -File .\deploy-windows.ps1
+   توکن هنگام ورود نمایش داده نمی‌شود. Account ID را هم در همان پنجره وارد کن.
+۵) macOS/Linux: Terminal را در پوشه‌ی پروژه باز کن و اجرا کن: ./deploy-mac-linux.sh
+   توکن مخفی وارد می‌شود؛ سپس Account ID را وارد کن.
+۶) منتظر بمان تا Wrangler پیام موفقیت و URL Worker را نشان دهد. اگر خطا دیدی، متن خطا را بدون توکن اینجا بفرست.
+
+پیش‌نیاز: Node.js و npm روی کامپیوتر نصب باشند. فایل‌های تنظیمات پروژه (از جمله wrangler.jsonc و KV binding) را تغییر نده.

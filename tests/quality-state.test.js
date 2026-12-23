@@ -1,0 +1,83 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { evaluateQualityState, knownQualityHashes, recordQualityResults } from '../tgcloud/lib/quality_db.js';
+
+const base = {
+  last_checked_at: 0, last_success_at: 0,
+  singbox_state: 'unknown', xray_state: 'unknown',
+  singbox_passes: 0, xray_passes: 0, consecutive_failures: 0,
+};
+
+test('requires two separated successful checks from every supported engine', () => {
+  const first = evaluateQualityState(base, { singbox: 'pass', xray: 'pass', latency_ms: 75 }, 100_000);
+  assert.equal(first.status, 'candidate');
+  assert.equal(first.trusted, false);
+  const second = evaluateQualityState({ ...base, last_checked_at: 100_000, last_success_at: first.lastSuccess, singbox_state: first.sb, xray_state: first.xr, singbox_passes: first.sbPasses, xray_passes: first.xrPasses }, { singbox: 'pass', xray: 'pass', latency_ms: 65 }, 100_100);
+  assert.equal(second.status, 'active');
+  assert.equal(second.trusted, true);
+  assert.equal(second.latency, 65);
+});
+
+test('permits one engine only when the other explicitly reports unsupported', () => {
+  const first = evaluateQualityState(base, { singbox: 'pass', xray: 'unsupported', latency_ms: 120 }, 100_000);
+  assert.equal(first.status, 'candidate');
+  const state = evaluateQualityState({ ...base, last_checked_at: 100_000, last_success_at: first.lastSuccess, singbox_state: first.sb, singbox_passes: first.sbPasses, xray_state: first.xr }, { singbox: 'pass', xray: 'unsupported', latency_ms: 110 }, 100_100);
+  assert.equal(state.status, 'active');
+  assert.equal(state.trusted, true);
+  assert.equal(evaluateQualityState(base, { singbox: 'unsupported', xray: 'unsupported' }, 100_000).status, 'unsupported');
+});
+
+test('repeated failure in any supported engine marks candidate dead, but not on transient error', () => {
+  let old = { ...base };
+  let state;
+  for (let i = 0; i < 3; i++) {
+    const now = 100_000 + i * 100;
+    state = evaluateQualityState(old, { singbox: 'pass', xray: 'fail', latency_ms: 44 }, now);
+    old = { ...old, last_checked_at: now, last_success_at: state.lastSuccess, singbox_state: state.sb, xray_state: state.xr, singbox_passes: state.sbPasses, xray_passes: state.xrPasses, consecutive_failures: state.consecutiveFailures };
+  }
+  assert.equal(state.status, 'dead');
+  const recovered = evaluateQualityState(old, { singbox: 'pass', xray: 'pass', latency_ms: 90 }, 100_400);
+  assert.equal(recovered.status, 'candidate');
+  assert.equal(recovered.consecutiveFailures, 0);
+});
+
+test('deduplicates D1 hash lookups and chunks them below SQLite bind limits', async () => {
+  const batchSizes = [];
+  const db = {
+    prepare(sql) {
+      return { bind(...values) { batchSizes.push(values.length); return { async all() { return { results: values.slice(0, 1).map(hash => ({ hash })) }; } }; } };
+    },
+  };
+  const hashes = Array.from({ length: 205 }, (_, i) => `h${i}`);
+  hashes.push('h0');
+  const known = await knownQualityHashes(db, hashes);
+  assert.deepEqual(batchSizes, [100, 100, 5]);
+  assert.equal(known.size, 3);
+  assert.equal(known.has('h0'), true);
+});
+
+test('loads reports with one D1 read, deduplicates hashes and batches writes', async () => {
+  const hash = 'a'.repeat(32);
+  const old = { hash, status:'candidate', last_success_at:0, last_checked_at:0, singbox_state:'unknown', xray_state:'unsupported', singbox_passes:0, xray_passes:0, consecutive_failures:0 };
+  let selectCalls = 0, writeCount = 0;
+  const db = {
+    prepare(sql) {
+      return { bind(...values) {
+        if (sql.includes('SELECT hash,status')) return { async all() { selectCalls++; return { results: [old] }; } };
+        return { sql, values };
+      } };
+    },
+    async batch(items) { writeCount += items.length; return items.map(() => ({ meta: { changes: 1 } })); },
+  };
+  const report = { hash, singbox:'pass', xray:'unsupported', latency_ms:50 };
+  const out = await recordQualityResults(db, [report, report], 100_000);
+  assert.deepEqual(out, { received:1, updated:1, activated:0 });
+  assert.equal(selectCalls, 1);
+  assert.equal(writeCount, 1);
+});
+
+test('clamps untrusted latency and strips unsafe diagnostic text', () => {
+  const result = evaluateQualityState(base, { singbox: 'error', xray: 'unsupported', latency_ms: 1e9, reason: '<script>alert(1)</script>' }, 100_000);
+  assert.equal(result.latency, 120_000);
+  assert.equal(result.reason.includes('<'), false);
+});
