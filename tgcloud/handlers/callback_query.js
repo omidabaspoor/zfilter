@@ -270,7 +270,12 @@ export default async function (cb, ctx) {
     }
     if (what === 'admins') {
       const list = await adminsGet();
-      const lines = Object.entries(list).map(([id, a], i) => `${fa(i + 1)}. @${a.username || '?'} — <code>${id}</code>`);
+      const fixed = ['omid_abbaspoorr', 'yasinbeigy'];
+      const dynamic = Object.entries(list).filter(([, a]) => !fixed.includes(String(a?.username || '').replace(/^@/, '').toLowerCase()));
+      const lines = [
+        ...fixed.map((name, i) => `${fa(i + 1)}. @${name} — <i>مدیر ثابت</i>`),
+        ...dynamic.map(([id, a], i) => `${fa(fixed.length + i + 1)}. @${a.username || '?'} — <code>${id}</code>`),
+      ];
       const txt = `👥 <b>مدیران ربات</b>\n━━━━━━━━━━━━━━\n\n${lines.join('\n')}\n\n➕ افزودن: <code>/addadmin @username</code>\n➖ حذف: <code>/deladmin @username</code>`;
       try {
         await api.editMessageText({

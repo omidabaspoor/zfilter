@@ -51,7 +51,8 @@ export async function panelText(env = {}) {
   const last = await kv.get('zf:lastHarvest');
   const test = await kv.get('zf:lastTest');
   const admins = await adminsGet();
-  const nAdmins = Object.keys(admins).length;
+  const fixedAdmins = new Set(['omid_abbaspoorr', 'yasinbeigy']);
+  const nAdmins = fixedAdmins.size + Object.values(admins).filter(a => !fixedAdmins.has(String(a?.username || '').replace(/^@/, '').toLowerCase())).length;
   const votes = (c.ok || 0) + (c.fail || 0);
   let quality = null;
   try { quality = await qualitySummary(env.QUALITY_DB); } catch { /* keep admin panel usable if D1 is briefly unavailable */ }
