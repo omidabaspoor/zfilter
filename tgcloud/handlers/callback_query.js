@@ -237,6 +237,8 @@ export default async function (cb, ctx) {
         `📦 بررسی‌شده در آخرین نوبت: <b>${fa(t.checked || 0)}</b>`,
         `✅ فعال پس از تأیید چندباره: <b>${fa(t.active || 0)}</b>`,
         `🆕 تأییدشده در این نوبت: <b>${fa(t.activated || 0)}</b>`,
+        `♻️ فعال بازتست‌شده در این نوبت: <b>${fa(t.activeRechecked || 0)}</b>`,
+        `🚫 از فعال خارج‌شده در این نوبت: <b>${fa(t.deactivated || 0)}</b>`,
         `⚙️ موتورهای ارزیابی: <b>${htmlEscape(t.engine || 'sing-box + Xray')}</b>`,
         `🕘 آخرین گزارش: ${agoTxt(t.at)}`,
         '',

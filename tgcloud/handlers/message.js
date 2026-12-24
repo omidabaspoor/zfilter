@@ -56,37 +56,61 @@ export async function panelText(env = {}) {
   const votes = (c.ok || 0) + (c.fail || 0);
   let quality = null;
   try { quality = await qualitySummary(env.QUALITY_DB); } catch { /* keep admin panel usable if D1 is briefly unavailable */ }
-  const lastAt = last ? new Date(last.at * 1000).toISOString().slice(11, 16) + ' UTC' : '—';
-  const testLine = test
-    ? `${fa(test.checked || 0)} بررسی · ${fa(test.activated || 0)} تازه‌فعال · ${fa(test.active || 0)} آمادهٔ ارسال در ربات · ${ago(test.at)}`
-    : '⏳ هنوز گزارش تستی ثبت نشده';
-  const qualityLine = quality
-    ? `${fa(quality.total)} در D1 · ${fa(quality.candidate)} منتظر/درحال بررسی · ${fa(quality.active)} فعال · ${fa(quality.dead)} مرده`
-    : `D1 در دسترس نیست؛ KV cache: ${fa(ready ? ready.length : 0)}`;
-  const harvestLine = last
-    ? `${fa(last.fresh || 0)} تازه · ${fa(last.qualityInserted || 0)} وارد صف D1 · ${fa(last.left || 0)} باقی‌ماندهٔ دور · ${ago(last.at)}`
-    : 'هنوز اجرا نشده';
-  const sourceLine = last?.results?.length ? last.results.slice(0, 6).join(' · ') : 'نتیجهٔ منبع‌ها ثبت نشده';
-  return [
-    '⚡ <b>Z FILTER | پنل عملیات</b>',
-    '━━━━━━━━━━━━━━━━━━',
-    '',
-    '🧺 <b>مخزن و کیفیت</b>',
-    `• KV index: <b>${fa(idx.length)}</b> / سقف ۵۰۰۰ (شاخص قدیمی)`,
-    `• D1: <b>${qualityLine}</b>`,
-    `• آخرین دور تست: <i>${testLine}</i>`,
-    '',
-    '📡 <b>برداشت از منبع‌ها</b>',
-    `• ${harvestLine}`,
-    `• ${sourceLine}`,
-    '',
-    '📊 <b>فعالیت</b>',
-    `• پست کانال: <b>${fa(c.posts || 0)}</b> · درخواست امروز: <b>${fa(c.reqs || 0)}</b>`,
-    `• بازخورد اتصال: ✅ ${fa(c.ok || 0)} · ❌ ${fa(c.fail || 0)} · ${fa(votes)} رأی (نمونه کوچک؛ نه نرخ تضمینی)`,
-    `• مدیران: <b>${fa(nAdmins)}</b> · آخرین برداشت: <b>${lastAt}</b>`,
-    '━━━━━━━━━━━━━━━━━━',
-    '<i>زمان‌بندی خودکار ممکن است چند دقیقه تأخیر داشته باشد؛ برای جزئیات از دکمه‌های پایین استفاده کن.</i>',
-  ].join('\n');
+
+  const lines = [];
+  lines.push('⚡ <b>Z FILTER · پنل عملیات</b>');
+  lines.push('');
+  lines.push('📦 <b>مخزن کانفیگ</b>');
+  if (quality) {
+    lines.push(`✅ فعال و آماده ارسال: <b>${fa(quality.active)}</b>`);
+    lines.push(`🧪 در صف بررسی: <b>${fa(quality.candidate)}</b>`);
+    lines.push(`💀 مرده: <b>${fa(quality.dead)}</b>`);
+    lines.push(`🗄 کل رکوردهای D1: <b>${fa(quality.total)}</b>`);
+    lines.push(`🔁 بررسی تجمعی موتورها: <b>${fa(quality.checks)}</b>`);
+  } else {
+    lines.push('⚠️ دیتابیس D1 در دسترس نیست');
+    lines.push(`🗂 کش آماده ربات: <b>${fa(ready ? ready.length : 0)}</b>`);
+  }
+  lines.push(`🗂 شاخص KV قدیمی: ${fa(idx.length)} از سقف ۵۰۰۰`);
+  lines.push('');
+  lines.push('🧪 <b>آخرین دور تست کیفیت</b>');
+  if (test) {
+    lines.push(`• بررسی‌شده: <b>${fa(test.checked || 0)}</b>`);
+    lines.push(`• تازه‌فعال: <b>${fa(test.activated || 0)}</b>`);
+    lines.push(`• فعال بازتست‌شده: <b>${fa(test.activeRechecked || 0)}</b>`);
+    lines.push(`• از فعال خارج‌شده: <b>${fa(test.deactivated || 0)}</b>`);
+    lines.push(`• فعال آماده ارسال: <b>${fa(test.active || 0)}</b>`);
+    lines.push(`• زمان آخرین تست: ${ago(test.at)}`);
+  } else {
+    lines.push('• هنوز گزارش تستی ثبت نشده');
+  }
+  lines.push('');
+  lines.push('📡 <b>برداشت از منبع‌ها</b>');
+  if (last) {
+    lines.push(`• تازه: <b>${fa(last.fresh || 0)}</b>`);
+    lines.push(`• وارد صف تست: <b>${fa(last.qualityInserted || 0)}</b>`);
+    lines.push(`• باقی‌مانده این دور: <b>${fa(last.left || 0)}</b>`);
+    lines.push(`• زمان آخرین برداشت: ${ago(last.at)}`);
+    if (last.results?.length) {
+      lines.push('');
+      lines.push('<b>نتیجه هر منبع:</b>');
+      for (const r of last.results.slice(0, 10)) lines.push(`• ${htmlEscape(String(r))}`);
+    }
+  } else {
+    lines.push('• هنوز برداشتی انجام نشده');
+  }
+  lines.push('');
+  lines.push('📊 <b>فعالیت</b>');
+  lines.push(`• پست کانال: <b>${fa(c.posts || 0)}</b>`);
+  lines.push(`• درخواست امروز: <b>${fa(c.reqs || 0)}</b>`);
+  lines.push(`• بازخورد وصل‌شدن: ✅ <b>${fa(c.ok || 0)}</b> ❌ <b>${fa(c.fail || 0)}</b>`);
+  lines.push(`• مجموع رأی‌ها: <b>${fa(votes)}</b> (نمونه کوچک؛ تضمین اتصال نیست)`);
+  lines.push(`• مدیران ربات: <b>${fa(nAdmins)}</b>`);
+  lines.push('');
+  lines.push('<i>آمار زنده و جست‌وجوی کانفیگ‌ها در پنل وب:</i>');
+  lines.push('<i>https://zfilter-bot.omidabaspor182.workers.dev/admin</i>');
+  lines.push('<i>زمان‌بندی خودکار ممکن است چند دقیقه جابه‌جا شود.</i>');
+  return lines.join('\n');
 }
 
 export function panelKeyboard() {
@@ -107,26 +131,47 @@ export async function statsText(env = {}) {
   let quality = null;
   try { quality = await qualitySummary(env.QUALITY_DB); } catch { /* report the KV fallback */ }
 
-  return [
-    '📊 <b>گزارش دقیق Z Filter</b>',
-    '━━━━━━━━━━━━━━━━━━',
-    '',
-    '🧺 <b>مخزن</b>',
-    `• شاخص KV: ${fa(idx.length)} / ۵۰۰۰ (سقف؛ آمار کل نیست)`,
-    quality ? `• D1 کل: ${fa(quality.total)} · صف: ${fa(quality.candidate)} · فعال: ${fa(quality.active)} · ناموفق نهایی: ${fa(quality.dead)}` : `• D1 در دسترس نیست · cache فعال: ${fa(ready ? ready.length : 0)}`,
-    quality ? `• اجرای موتور روی کاندیدها: ${fa(quality.checks)} بررسی تجمعی` : '',
-    test ? `• آخرین نوبت: ${fa(test.checked || 0)} بررسی · ${fa(test.activated || 0)} تازه‌فعال · ${fa(test.active || 0)} فعال · ${ago(test.at)}` : '• تست: هنوز گزارشی ثبت نشده',
-    '',
-    '👥 <b>بازخورد کاربران</b>',
-    `• ✅ وصل: ${fa(c.ok || 0)} · ❌ ناموفق: ${fa(c.fail || 0)} · ${fa(votes)} رأی ثبت‌شده (نمونه کوچک؛ تضمین نیست)`,
-    `• درخواست امروز: ${fa(c.reqs || 0)} · پست‌های کانال: ${fa(c.posts || 0)}`,
-    '',
-    '⚙️ <b>زمان‌بندی</b>',
-    `• منبع‌ها: ${fa(SOURCES.length)} کانال/فید`,
-    '• برداشت: هر ۱۰ دقیقه · تست کاندیدها: هر ۵ دقیقه · بازآزمایی فعال‌ها: حدود هر ۶ ساعت',
-    '• هر کاندید برای فعال‌شدن به دو بررسی موفقِ جدا از هم نیاز دارد.',
-    '━━━━━━━━━━━━━━━━━━',
-  ].filter(x => x !== '').join('\n');
+  const lines = [];
+  lines.push('📊 <b>گزارش دقیق Z Filter</b>');
+  lines.push('');
+  lines.push('🧺 <b>مخزن</b>');
+  lines.push(`• شاخص KV: ${fa(idx.length)} از سقف ۵۰۰۰ (آمار کل نیست)`);
+  if (quality) {
+    lines.push(`• کل رکورد D1: <b>${fa(quality.total)}</b>`);
+    lines.push(`• فعال آماده ارسال: <b>${fa(quality.active)}</b>`);
+    lines.push(`• در صف بررسی: <b>${fa(quality.candidate)}</b>`);
+    lines.push(`• مرده: <b>${fa(quality.dead)}</b>`);
+    lines.push(`• بررسی تجمعی موتورها: <b>${fa(quality.checks)}</b>`);
+  } else {
+    lines.push(`• D1 در دسترس نیست؛ کش فعال ربات: <b>${fa(ready ? ready.length : 0)}</b>`);
+  }
+  lines.push('');
+  lines.push('🧪 <b>آخرین نوبت تست</b>');
+  if (test) {
+    lines.push(`• بررسی‌شده: <b>${fa(test.checked || 0)}</b>`);
+    lines.push(`• تازه‌فعال: <b>${fa(test.activated || 0)}</b>`);
+    lines.push(`• فعال بازتست‌شده: <b>${fa(test.activeRechecked || 0)}</b>`);
+    lines.push(`• از فعال خارج‌شده: <b>${fa(test.deactivated || 0)}</b>`);
+    lines.push(`• فعال آماده ارسال: <b>${fa(test.active || 0)}</b>`);
+    lines.push(`• زمان: ${ago(test.at)}`);
+  } else {
+    lines.push('• هنوز گزارش تستی ثبت نشده');
+  }
+  lines.push('');
+  lines.push('👥 <b>بازخورد کاربران</b>');
+  lines.push(`• ✅ وصل‌شده: <b>${fa(c.ok || 0)}</b>`);
+  lines.push(`• ❌ ناموفق: <b>${fa(c.fail || 0)}</b>`);
+  lines.push(`• مجموع رأی‌ها: <b>${fa(votes)}</b> (نمونه کوچک؛ تضمین نیست)`);
+  lines.push(`• درخواست امروز: <b>${fa(c.reqs || 0)}</b>`);
+  lines.push(`• پست‌های کانال: <b>${fa(c.posts || 0)}</b>`);
+  lines.push('');
+  lines.push('⚙️ <b>زمان‌بندی</b>');
+  lines.push(`• منبع‌ها: ${fa(SOURCES.length)} کانال/فید`);
+  lines.push('• برداشت از منبع‌ها: هر ۱۰ دقیقه');
+  lines.push('• تست کاندیدها: حدود هر ۵ دقیقه');
+  lines.push('• بازآزمایی فعال‌ها: هر ساعت اجرا می‌شود؛ هر کانفیگ فعال حدود هر ۶ ساعت یک‌بار');
+  lines.push('• فعال‌شدن کانفیگ نیازمند دو بررسی موفق جدا از هم است');
+  return lines.join('\n');
 }
 
 export function testText() {

@@ -160,3 +160,91 @@ export async function qualityReadyRows(db, now = Math.floor(Date.now() / 1000), 
   `).bind(now - ACTIVE_TTL, now, Math.min(300, Math.max(1, limit))).all();
   return results;
 }
+
+// ---------- Admin dashboard helpers ----------
+
+const ADMIN_SORTS = {
+  recent: 'last_checked_at DESC, created_at DESC',
+  newest: 'created_at DESC',
+  latency: 'COALESCE(last_latency_ms, 120000) ASC, last_checked_at DESC',
+  checks: 'total_checks DESC, last_checked_at DESC',
+};
+
+export function normalizeAdminConfigQuery(input = {}) {
+  const status = ['all', 'candidate', 'active', 'dead', 'unsupported'].includes(input.status) ? input.status : 'all';
+  let protocol = 'all';
+  if (typeof input.protocol === 'string' && /^[a-z][a-z0-9_-]{0,19}$/i.test(input.protocol) && input.protocol.toLowerCase() !== 'all') protocol = input.protocol.toLowerCase();
+  const q = typeof input.q === 'string' ? input.q.trim().slice(0, 80) : '';
+  const sort = Object.hasOwn(ADMIN_SORTS, input.sort) ? input.sort : 'recent';
+  const limit = Math.max(5, Math.min(50, Number.parseInt(input.limit, 10) || 20));
+  const offset = Math.max(0, Math.min(100000, Number.parseInt(input.offset, 10) || 0));
+  return { status, protocol, q, sort, limit, offset };
+}
+
+function likePattern(q) {
+  return '%' + q.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_') + '%';
+}
+
+export async function listQualityConfigs(db, input = {}) {
+  if (!db) return { rows: [], total: 0 };
+  const { status, protocol, q, sort, limit, offset } = normalizeAdminConfigQuery(input);
+  const where = [];
+  const binds = [];
+  if (status !== 'all') { where.push('status = ?'); binds.push(status); }
+  if (protocol !== 'all') { where.push('protocol = ?'); binds.push(protocol); }
+  if (q) {
+    const p = likePattern(q);
+    where.push("(hash LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' OR source LIKE ? ESCAPE '\\' OR country LIKE ? ESCAPE '\\')");
+    binds.push(p, p, p, p);
+  }
+  const whereSql = where.length ? ' WHERE ' + where.join(' AND ') : '';
+  const totalRes = await db.prepare('SELECT COUNT(*) AS c FROM quality_candidates' + whereSql).bind(...binds).all();
+  const total = Number(totalRes.results?.[0]?.c) || 0;
+  const { results = [] } = await db.prepare(
+    'SELECT hash,url,protocol,source,country,security,status,total_checks,consecutive_failures,singbox_state,xray_state,singbox_passes,xray_passes,last_latency_ms,last_reason,created_at,last_checked_at,last_success_at,next_check_at FROM quality_candidates' + whereSql + ' ORDER BY ' + ADMIN_SORTS[sort] + ' LIMIT ? OFFSET ?'
+  ).bind(...binds, limit, offset).all();
+  return { rows: results, total };
+}
+
+export async function qualityDashboard(db, now = Math.floor(Date.now() / 1000)) {
+  if (!db) return null;
+  const dayAgo = now - 86400;
+  const [proto, due, latency, buckets, recent, sources] = await Promise.all([
+    db.prepare(`SELECT protocol, COUNT(*) AS total, COALESCE(SUM(status='active'),0) AS active, COALESCE(SUM(status='candidate'),0) AS candidate, COALESCE(SUM(status='dead'),0) AS dead FROM quality_candidates GROUP BY protocol ORDER BY total DESC`).all(),
+    db.prepare(`SELECT COALESCE(SUM(status='candidate' AND next_check_at<=? AND claim_until<=?),0) AS candidatesDue, COALESCE(SUM(status='active' AND next_check_at<=? AND claim_until<=?),0) AS activesDue, COALESCE(SUM(claim_until>?),0) AS leased, COALESCE(SUM(last_checked_at>=?),0) AS checks24h, COALESCE(SUM(created_at>=?),0) AS new24h, COALESCE(SUM(status='active' AND last_success_at>=?),0) AS success24h FROM quality_candidates`).bind(now, now, now, now, now, dayAgo, dayAgo, dayAgo).all(),
+    db.prepare(`SELECT COUNT(*) AS n, AVG(last_latency_ms) AS avg, MIN(last_latency_ms) AS min, MAX(last_latency_ms) AS max FROM quality_candidates WHERE status='active' AND last_latency_ms IS NOT NULL`).all(),
+    db.prepare(`SELECT COALESCE(SUM(last_latency_ms<300),0) AS fast, COALESCE(SUM(last_latency_ms>=300 AND last_latency_ms<1000),0) AS mid, COALESCE(SUM(last_latency_ms>=1000 AND last_latency_ms<3000),0) AS slow, COALESCE(SUM(last_latency_ms>=3000),0) AS vslow FROM quality_candidates WHERE status='active' AND last_latency_ms IS NOT NULL`).all(),
+    db.prepare(`SELECT hash,protocol,status,country,source,last_latency_ms,last_checked_at,last_reason,total_checks FROM quality_candidates WHERE last_checked_at>0 ORDER BY last_checked_at DESC LIMIT 12`).all(),
+    db.prepare(`SELECT source, COUNT(*) AS total, COALESCE(SUM(status='active'),0) AS active FROM quality_candidates GROUP BY source ORDER BY total DESC LIMIT 10`).all(),
+  ]);
+  const num = (v) => Number(v) || 0;
+  const one = (r) => (r.results && r.results[0]) || null;
+  const dueRow = one(due); const latRow = one(latency); const bucketRow = one(buckets);
+  return {
+    byProtocol: (proto.results || []).map(r => ({ protocol: r.protocol || 'unknown', total: num(r.total), active: num(r.active), candidate: num(r.candidate), dead: num(r.dead) })),
+    due: dueRow ? { candidatesDue: num(dueRow.candidatesDue), activesDue: num(dueRow.activesDue), leased: num(dueRow.leased), checks24h: num(dueRow.checks24h), new24h: num(dueRow.new24h), success24h: num(dueRow.success24h) } : null,
+    latency: latRow ? { n: num(latRow.n), avg: latRow.avg == null ? null : Math.round(num(latRow.avg)), min: latRow.min == null ? null : num(latRow.min), max: latRow.max == null ? null : num(latRow.max) } : null,
+    buckets: bucketRow ? { fast: num(bucketRow.fast), mid: num(bucketRow.mid), slow: num(bucketRow.slow), vslow: num(bucketRow.vslow) } : null,
+    recent: recent.results || [],
+    sources: (sources.results || []).map(r => ({ source: r.source || 'unknown', total: num(r.total), active: num(r.active) })),
+  };
+}
+
+export async function setQualityConfigStatus(db, hash, status, now = Math.floor(Date.now() / 1000)) {
+  if (!db || !/^[a-f0-9]{32}$/i.test(hash || '')) throw new Error('هش کانفیگ معتبر نیست');
+  if (status === 'dead') {
+    const r = await db.prepare(`UPDATE quality_candidates SET status='dead', next_check_at=?, claim_until=0 WHERE hash=?`).bind(now + RECHECK_DEAD, hash).run();
+    return (r?.meta?.changes || 0) > 0;
+  }
+  if (status === 'candidate') {
+    const r = await db.prepare(`UPDATE quality_candidates SET status='candidate', next_check_at=?, claim_until=0, consecutive_failures=0 WHERE hash=?`).bind(now, hash).run();
+    return (r?.meta?.changes || 0) > 0;
+  }
+  throw new Error('وضعیت مقصد معتبر نیست');
+}
+
+export async function deleteQualityConfig(db, hash) {
+  if (!db || !/^[a-f0-9]{32}$/i.test(hash || '')) throw new Error('هش کانفیگ معتبر نیست');
+  const r = await db.prepare(`DELETE FROM quality_candidates WHERE hash=?`).bind(hash).run();
+  return (r?.meta?.changes || 0) > 0;
+}

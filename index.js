@@ -2,7 +2,7 @@ import { setKV, setBotToken, setOrigin, kv, api } from './shim/sdk.js';
 import message from './tgcloud/handlers/message.js';
 import callback from './tgcloud/handlers/callback_query.js';
 import { runHarvest } from './tgcloud/lib/harvest.js';
-import { claimQualityBatch, recordQualityResults, qualityReadyRows, insertQualityCandidates, qualitySummary } from './tgcloud/lib/quality_db.js';
+import { claimQualityBatch, recordQualityResults, qualityReadyRows, insertQualityCandidates, qualitySummary, qualityDashboard, listQualityConfigs, setQualityConfigStatus, deleteQualityConfig } from './tgcloud/lib/quality_db.js';
 import { readySet, sha, poolIndex, poolCache, readyGet, countersGet, adminsGet, adminsPut } from './tgcloud/lib/store.js';
 import { postToChannel } from './tgcloud/lib/channel.js';
 import { runSeed } from './tgcloud/lib/seed.js';
@@ -10,9 +10,10 @@ import { extractConfigs, formatPost, rename, keyOf, countryFrom, secFrom, CHAT_I
 import { validateShareLink } from './tgcloud/lib/quality.js';
 import { CHANNEL_PROMO_TEXT, CHANNEL_PROMO_KEYBOARD, CHANNEL_EDUCATION_POSTS } from './tgcloud/lib/channel_content.js';
 import { ADMIN_PAGE } from './tgcloud/lib/admin_page.js';
+import { createAdminSession, verifyAdminSession, parseCookies, adminSessionCookie, clearAdminSessionCookie, loginThrottleStatus, loginThrottleRecordFailure, loginThrottleRecordSuccess } from './tgcloud/lib/admin_auth.js';
 
 function boot(env, origin) { setKV(env.STORE); setBotToken(env.BOT_TOKEN || ''); if (origin) setOrigin(origin); }
-function json(o, status = 200) { return new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } }); }
+function json(o, status = 200, extraHeaders = {}) { return new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', ...extraHeaders } }); }
 async function readJsonLimited(req, maxBytes) {
   const announced = Number(req.headers.get('content-length') || 0);
   if (announced > maxBytes) return { error: 'too_large' };
@@ -47,10 +48,51 @@ function qualityAuthorized(req, env) {
   const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
   return secretEquals(token, env.QUALITY_RUNNER_KEY || '');
 }
-function adminAuthorized(req, env) {
+function clientIp(req) {
+  return String(req.headers.get('cf-connecting-ip') || (req.headers.get('x-forwarded-for') || '').split(',')[0] || '').trim().slice(0, 64);
+}
+async function adminAuthMethod(req, env) {
+  const secret = env.ADMIN_WEB_KEY || '';
+  if (!secret) return null;
   const auth = req.headers.get('authorization') || '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
-  return secretEquals(token, env.ADMIN_WEB_KEY || '');
+  if (token && secretEquals(token, secret)) return 'bearer';
+  const cookie = parseCookies(req.headers.get('cookie'))['zf_admin_session'] || '';
+  if (cookie && await verifyAdminSession(secret, cookie)) return 'cookie';
+  return null;
+}
+async function adminAuthorized(req, env) { return !!(await adminAuthMethod(req, env)); }
+async function auditAppend(action, req) {
+  try {
+    const cur = (await kv.get('zf:admin:audit')) || [];
+    const list = Array.isArray(cur) ? cur : [];
+    list.unshift({ at: Math.floor(Date.now() / 1000), action: String(action || '').slice(0, 40), ip: clientIp(req) });
+    await kv.set('zf:admin:audit', list.slice(0, 60));
+  } catch { /* audit log is best-effort */ }
+}
+async function adminWorkflows(env) {
+  const token = env.GITHUB_READ_TOKEN || '';
+  if (!token) return { configured: false };
+  try {
+    const cached = await kv.get('zf:gh:runs');
+    if (cached && cached.fetchedAt && Date.now() - cached.fetchedAt < 60000) return cached;
+  } catch { /* cache is optional */ }
+  const wanted = ['.github/workflows/quality-runner.yml', '.github/workflows/active-recheck.yml', '.github/workflows/deploy-worker.yml'];
+  try {
+    const res = await fetch('https://api.github.com/repos/omidabaspoor/zfilter/actions/runs?per_page=30', {
+      headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + token, 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'zfilter-admin' },
+    });
+    if (!res.ok) throw new Error('github_http_' + res.status);
+    const data = await res.json();
+    const byPath = new Map(wanted.map(wp => [wp, []]));
+    for (const r of (data.workflow_runs || [])) { if (byPath.has(r.path)) byPath.get(r.path).push(r); }
+    const mapRun = (r) => ({ id: r.id, name: r.name || '', status: r.status || '', conclusion: r.conclusion || null, createdAt: r.created_at || '', updatedAt: r.updated_at || '', htmlUrl: r.html_url || '', branch: r.head_branch || '', actor: r.actor?.login || '', event: r.event || '' });
+    const payload = { configured: true, fetchedAt: Date.now(), workflows: wanted.map(wp => { const runs = byPath.get(wp).slice(0, 6).map(mapRun); return { path: wp, name: runs[0]?.name || wp.split('/').pop().replace(/\.yml$/, ''), runs }; }) };
+    try { await kv.set('zf:gh:runs', payload, { ttl: 60 }); } catch { /* optional */ }
+    return payload;
+  } catch (e) {
+    return { configured: true, error: 'github_fetch_failed', detail: String(e?.message || 'failed').slice(0, 160), fetchedAt: Date.now(), workflows: [] };
+  }
 }
 function ageLabel(ts) {
   if (!ts) return 'ثبت‌نشده';
@@ -61,11 +103,13 @@ function ageLabel(ts) {
   return `${Math.floor(sec / 86400)} روز پیش`;
 }
 async function adminStatus(env) {
-  const [idx, cache, ready, counters, lastHarvest, lastTest, admins] = await Promise.all([
-    poolIndex(), poolCache(), readyGet(), countersGet(), kv.get('zf:lastHarvest'), kv.get('zf:lastTest'), adminsGet(),
+  const [idx, cache, ready, counters, lastHarvest, lastTest, admins, audit] = await Promise.all([
+    poolIndex(), poolCache(), readyGet(), countersGet(), kv.get('zf:lastHarvest'), kv.get('zf:lastTest'), adminsGet(), kv.get('zf:admin:audit'),
   ]);
   let quality = { total: 0, checks: 0, candidate: 0, active: 0, dead: 0, unsupported: 0 };
   if (env.QUALITY_DB) quality = await qualitySummary(env.QUALITY_DB);
+  let dashboard = null;
+  if (env.QUALITY_DB) { try { dashboard = await qualityDashboard(env.QUALITY_DB); } catch { dashboard = null; } }
   const sources = (lastHarvest?.results || []).map(line => {
     const m = String(line).match(/^(.+?):(\d+)\/(\d+)$/);
     return m ? { name: m[1], valid: Number(m[2]), extracted: Number(m[3]) } : { name: String(line), valid: 0, extracted: 0 };
@@ -79,6 +123,7 @@ async function adminStatus(env) {
     worker: 'Z Filter · ' + CHANNEL_USERNAME,
     fixedAdmins,
     admins: [...fixed, ...dynamic],
+    audit: Array.isArray(audit) ? audit.slice(0, 20) : [],
     stats: {
       kvIndex: idx.length,
       cache: cache.length,
@@ -87,6 +132,7 @@ async function adminStatus(env) {
       counters,
       sources,
       lastHarvest: lastHarvest ? { ...lastHarvest, age: ageLabel(lastHarvest.at), sourceText: sources.map(x => `${x.name} ${x.valid}/${x.extracted}`).join(' · ') } : null,
+      dashboard,
       lastTest: lastTest ? { ...lastTest, age: ageLabel(lastTest.at) } : null,
     },
   };
@@ -155,6 +201,18 @@ async function adminAction(body, env) {
     delete list[id];
     await adminsPut(list);
     return { message: 'دسترسی مدیر حذف شد' };
+  }
+  if (action === 'config_status') {
+    if (!env.QUALITY_DB) throw new Error('D1 در دسترس نیست');
+    const ok = await setQualityConfigStatus(env.QUALITY_DB, String(body.hash || ''), String(body.status || ''));
+    if (!ok) throw new Error('کانفیگ پیدا نشد');
+    return { message: body.status === 'dead' ? 'کانفیگ از فعال‌ها خارج شد' : 'کانفیگ به صف بررسی برگشت' };
+  }
+  if (action === 'config_delete') {
+    if (!env.QUALITY_DB) throw new Error('D1 در دسترس نیست');
+    const ok = await deleteQualityConfig(env.QUALITY_DB, String(body.hash || ''));
+    if (!ok) throw new Error('کانفیگ پیدا نشد');
+    return { message: 'کانفیگ حذف شد' };
   }
   throw new Error('عملیات ناشناخته است');
 }
@@ -251,17 +309,52 @@ export default {
           'X-Content-Type-Options': 'nosniff',
           'X-Frame-Options': 'DENY',
           'Referrer-Policy': 'no-referrer',
+          'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+          'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
           'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
         } });
       }
+      if (u.pathname === '/admin/api/login' && req.method === 'POST') {
+        if (!(req.headers.get('content-type') || '').toLowerCase().includes('application/json')) return json({ error: 'json_required' }, 415);
+        const ip = clientIp(req);
+        let throttle = null;
+        try { throttle = await loginThrottleStatus(kv, ip); } catch { throttle = null; }
+        if (throttle?.blocked) return json({ error: 'too_many_attempts', retryAfterSec: throttle.retryAfterSec || 900 }, 429, { 'Retry-After': String(throttle.retryAfterSec || 900) });
+        const parsedLogin = await readJsonLimited(req, 4096);
+        if (parsedLogin.error) return json({ error: parsedLogin.error }, parsedLogin.error === 'too_large' ? 413 : 400);
+        const supplied = String(parsedLogin.value?.key || '');
+        if (!env.ADMIN_WEB_KEY || !secretEquals(supplied, env.ADMIN_WEB_KEY)) {
+          try { await loginThrottleRecordFailure(kv, ip); } catch { /* best effort */ }
+          return json({ error: 'unauthorized' }, 401);
+        }
+        try { await loginThrottleRecordSuccess(kv, ip); } catch { /* best effort */ }
+        const session = await createAdminSession(env.ADMIN_WEB_KEY);
+        await auditAppend('login', req);
+        return json({ ok: true }, 200, { 'Set-Cookie': adminSessionCookie(session) });
+      }
+      if (u.pathname === '/admin/api/logout' && req.method === 'POST') {
+        await auditAppend('logout', req);
+        return json({ ok: true }, 200, { 'Set-Cookie': clearAdminSessionCookie() });
+      }
       if (u.pathname.startsWith('/admin/api/')) {
-        if (!adminAuthorized(req, env)) return json({ error: 'unauthorized' }, 401);
+        const authMethod = await adminAuthMethod(req, env);
+        if (!authMethod) return json({ error: 'unauthorized' }, 401);
         if (u.pathname === '/admin/api/status' && req.method === 'GET') return json(await adminStatus(env));
+        if (u.pathname === '/admin/api/configs' && req.method === 'GET') {
+          if (!env.QUALITY_DB) return json({ error: 'quality_db_not_configured' }, 503);
+          return json(await listQualityConfigs(env.QUALITY_DB, { status: u.searchParams.get('status'), protocol: u.searchParams.get('protocol'), q: u.searchParams.get('q'), sort: u.searchParams.get('sort'), limit: u.searchParams.get('limit'), offset: u.searchParams.get('offset') }));
+        }
+        if (u.pathname === '/admin/api/workflows' && req.method === 'GET') return json(await adminWorkflows(env));
         if (u.pathname === '/admin/api/action' && req.method === 'POST') {
+          if (authMethod === 'cookie' && req.headers.get('x-admin-request') !== '1') return json({ error: 'csrf_check_failed' }, 403);
           if (!(req.headers.get('content-type') || '').toLowerCase().includes('application/json')) return json({ error: 'json_required' }, 415);
           const parsed = await readJsonLimited(req, 4096);
           if (parsed.error) return json({ error: parsed.error }, parsed.error === 'too_large' ? 413 : 400);
-          try { return json(await adminAction(parsed.value, env)); }
+          try {
+            const result = await adminAction(parsed.value, env);
+            await auditAppend(String(parsed.value?.action || 'unknown'), req);
+            return json(result);
+          }
           catch (e) { return json({ error: String(e?.message || 'action_failed').slice(0, 220) }, 400); }
         }
         return json({ error: 'not_found' }, 404);
