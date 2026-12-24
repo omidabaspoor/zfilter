@@ -1,0 +1,32 @@
+راهنمای اعمال اصلاح لینک و فعال‌سازی اجرای خودکار
+
+این بسته دو اصلاح کد دارد:
+۱) index.js: پارامتر deep link برای v2rayNG مطابق decode دوباره‌ی خود برنامه encode می‌شود تا کانفیگ تکی با متن صحیح import شود.
+۲) .github/workflows/quality-runner.yml: زمان‌بندی از هر ۵ دقیقه به دقیقه‌های ۷، ۲۲، ۳۷ و ۵۲ هر ساعت تغییر کرده تا اجراها از ازدحام شروع ساعت فاصله بگیرند. اجرای دستی workflow هم باقی است.
+
+مهم: زمان‌بندی GitHub را نمی‌شود فقط با فایل تضمین کرد. GitHub فقط workflow زمان‌بندی‌شده‌ی موجود در شاخه‌ی پیش‌فرض مخزن را اجرا می‌کند و ممکن است در ازدحام تأخیر داشته باشد. اگر Actions در تنظیمات مخزن خاموش باشد یا workflow روی شاخه‌ی پیش‌فرض نباشد، تغییر cron کافی نیست.
+
+الف) انتشار اصلاح لینک در Cloudflare Worker (ویندوز)
+۱) فایل ZIP پروژه‌ی اصلاح‌شده را استخراج کن.
+۲) PowerShell را در پوشه‌ی استخراج‌شده باز کن.
+۳) اجرا کن: powershell -ExecutionPolicy Bypass -File .\deploy-windows.ps1
+۴) وقتی خواست، Cloudflare API Token را در prompt مخفی وارد کن و سپس Account ID را وارد کن. هیچ‌کدام را در چت نفرست.
+۵) فقط وقتی Wrangler موفقیت deploy را اعلام کرد، اصلاح روی Worker زنده است.
+
+macOS/Linux: در پوشه پروژه Terminal باز کن و اجرا کن: ./deploy-mac-linux.sh . توکن مخفی وارد می‌شود.
+
+ب) قرار دادن زمان‌بندی خودکار در GitHub
+۱) تغییرات فایل .github/workflows/quality-runner.yml را در مخزن GitHub، روی شاخه‌ی پیش‌فرض (معمولاً main)، commit و push کن. صرفاً اجرای workflow دستی این مرحله را انجام نمی‌دهد.
+۲) در GitHub مخزن برو به Settings > Actions > General و مطمئن شو Actions فعال است و سیاست مخزن اجرای workflowها را مسدود نکرده.
+۳) برو به Settings > Secrets and variables > Actions > Repository secrets. این دو secret باید دقیقاً وجود داشته باشند:
+   WORKER_URL = آدرس پایه‌ی Worker (بدون / پایانی)
+   WORKER_TEST_KEY = کلید مجاز runner که Worker انتظار دارد
+   مقادیر محرمانه را در چت یا log چاپ نکن.
+۴) در Actions، workflow با نام Quality probe را باز کن. اگر Disable شده، Enable کن؛ سپس یک‌بار Run workflow را اجرا و منتظر اجرای سبز بمان.
+۵) در Actions > Quality probe > Run history، اجرای بعدی باید با event از نوع schedule حدود دقیقه‌های 07، 22، 37 یا 52 UTC دیده شود. زمان‌بندی GitHub بر اساس UTC است، نه ساعت محلی.
+۶) اگر اجرای دستی سبز است ولی پس از حداقل ۲۰ دقیقه هیچ run با event=schedule نیست، مشکل دیگر در کد workflow نیست: شاخه‌ی پیش‌فرض، فعال‌بودن Actions، وضعیت Disable workflow یا محدودیت/تعلیق مخزن را در صفحه‌ی GitHub بررسی کن. اجرای زمان‌بندی‌شده‌ی GitHub در بار بالا ممکن است دیر شود؛ برای همین دقیقه‌ها از مرز ساعت فاصله دارند.
+
+ج) تأیید نتیجه
+- لینک v2rayNG فقط پس از deploy Worker جدید با اصلاح جدید ساخته می‌شود. در اپ باید یک پروفایل منفرد اضافه شود.
+- اجرای scheduled موفق در Actions به معنی انتشار Worker نیست؛ انتشار Worker باید جداگانه در بخش الف انجام شود.
+- این محیط به تنظیمات GitHub و Cloudflare زنده وصل نشده؛ پس تا انجام مراحل بالا نباید deploy یا فعال‌شدن زمان‌بندی را انجام‌شده فرض کرد.

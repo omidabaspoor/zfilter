@@ -1,0 +1,79 @@
+name: Active config recheck
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zfilter-active-recheck
+  cancel-in-progress: false
+
+jobs:
+  active-recheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve signed upstream releases
+        id: cores
+        shell: bash
+        run: |
+          set -euo pipefail
+          sb=$(curl --fail --silent --show-error -H 'Accept: application/vnd.github+json' https://api.github.com/repos/SagerNet/sing-box/releases/latest)
+          xr=$(curl --fail --silent --show-error -H 'Accept: application/vnd.github+json' https://api.github.com/repos/XTLS/Xray-core/releases/latest)
+          sb_tag=$(jq -r '.tag_name' <<<"$sb")
+          xr_tag=$(jq -r '.tag_name' <<<"$xr")
+          read -r sb_url sb_digest < <(jq -r '.assets[] | select(.name | test("_linux_amd64\\.deb$")) | [.browser_download_url, .digest] | @tsv' <<<"$sb" | head -n1)
+          read -r xr_url xr_digest < <(jq -r '.assets[] | select(.name == "Xray-linux-64.zip") | [.browser_download_url, .digest] | @tsv' <<<"$xr")
+          [[ "$sb_digest" == sha256:* && "$xr_digest" == sha256:* ]]
+          {
+            echo "sb_tag=$sb_tag"
+            echo "sb_url=$sb_url"
+            echo "sb_digest=${sb_digest#sha256:}"
+            echo "xr_tag=$xr_tag"
+            echo "xr_url=$xr_url"
+            echo "xr_digest=${xr_digest#sha256:}"
+            echo "cache_key=core-probes-${sb_tag}-${xr_tag}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Restore core binaries
+        id: core-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/bin
+          key: ${{ steps.cores.outputs.cache_key }}
+
+      - name: Install and verify Xray and sing-box
+        if: steps.core-cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          SB_URL: ${{ steps.cores.outputs.sb_url }}
+          SB_SHA256: ${{ steps.cores.outputs.sb_digest }}
+          XR_URL: ${{ steps.cores.outputs.xr_url }}
+          XR_SHA256: ${{ steps.cores.outputs.xr_digest }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin" "$RUNNER_TEMP/sb" "$RUNNER_TEMP/xr"
+          curl --fail --location --silent --show-error "$SB_URL" -o "$RUNNER_TEMP/sing-box.deb"
+          echo "$SB_SHA256  $RUNNER_TEMP/sing-box.deb" | sha256sum --check --status
+          dpkg-deb -x "$RUNNER_TEMP/sing-box.deb" "$RUNNER_TEMP/sb"
+          sb_bin=$(find "$RUNNER_TEMP/sb" -type f -name sing-box -print -quit)
+          test -n "$sb_bin"
+          install -m 0755 "$sb_bin" "$HOME/.local/bin/sing-box"
+          curl --fail --location --silent --show-error "$XR_URL" -o "$RUNNER_TEMP/xray.zip"
+          echo "$XR_SHA256  $RUNNER_TEMP/xray.zip" | sha256sum --check --status
+          unzip -q "$RUNNER_TEMP/xray.zip" -d "$RUNNER_TEMP/xr"
+          xr_bin=$(find "$RUNNER_TEMP/xr" -type f -name xray -print -quit)
+          test -n "$xr_bin"
+          install -m 0755 "$xr_bin" "$HOME/.local/bin/xray"
+
+      - name: Recheck all due active configs in batches
+        env:
+          WORKER_URL: ${{ secrets.WORKER_URL }}
+          WORKER_TEST_KEY: ${{ secrets.WORKER_TEST_KEY }}
+        run: |
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          PATH="$HOME/.local/bin:$PATH" node scripts/active-recheck.mjs

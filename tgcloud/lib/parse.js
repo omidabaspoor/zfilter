@@ -23,6 +23,9 @@ export const CHANNEL_USERNAME = 'Zfilterng';
 export const BOT_USERNAME = 'zfilterngbot';
 export const BATCH_SIZE = 4;   // تعداد کانفیگ هر بار برای کاربر
 export const POST_SIZE = 6;    // تعداد کانفیگ هر پست کانال
+// Fallback used only if the Worker origin is unknown at runtime (channel.js
+// passes the real origin via the SDK shim's getOrigin()).
+export const WORKER_ORIGIN_FALLBACK = 'https://zfilter-bot.omidabaspor182.workers.dev';
 
 const ZW = /[\u200b-\u200d\u200e\u200f\u202a-\u202e\u2060\ufeff]/g;
 
@@ -184,9 +187,25 @@ export function rename(url, i, total) {
       j.alpn = String(j.alpn || '');
       if (typeof j.fp !== 'string') delete j.fp;
       delete j.name;
+      // v2rayNG decodes VMess JSON into all-string fields (insecure as "1"/"0");
+      // public lists sometimes ship booleans/numbers/arrays that it rejects.
+      for (const [k, v] of Object.entries(j)) {
+        if (k === 'insecure') {
+          j.insecure = v === true || v === 1 || v === '1' ? '1' : v === false || v === 0 || v === '0' ? '0' : String(v);
+        } else if (Array.isArray(v)) {
+          j[k] = k === 'alpn' ? v.join(',') : String(v[0] ?? '');
+        } else if (v !== null && typeof v !== 'string') {
+          j[k] = String(v);
+        }
+      }
       if (!j.add || !j.id || !/^\d+$/.test(j.port)) return base + '#' + encodeURIComponent(name);
       return 'vmess://' + b64encode(utf8(JSON.stringify(j)));
     } catch { /* رد نشه */ }
+  }
+  // v2rayNG's VLESS parser returns null for URIs without any query string,
+  // so give bare VLESS links the standard default encryption parameter.
+  if (base.startsWith('vless://') && !base.includes('?')) {
+    return base + '?encryption=none#' + encodeURIComponent(name);
   }
   return base + '#' + encodeURIComponent(name);
 }
@@ -269,23 +288,64 @@ export function formatPost(configs, rotation, dateLabel = todayJalali()) {
     return [c.flag, n].filter(Boolean).join(' ');
   }).filter(Boolean))];
   const placeLine = places.length ? `🌍 ${places.slice(0, 4).join(' · ')}${places.length > 4 ? ' · …' : ''}` : '';
-  // A single uninterrupted code entity makes Telegram copy the entire batch
-  // on a tap. Newlines get split into separate code entities by Telegram, so
-  // separate links with spaces instead.
-  const quoteBody = `<code>${configs.map(url => htmlEscape(url)).join('   ')}</code>`;
+  // One code entity tap-copies the whole batch. Links MUST be separated by
+  // newlines: v2rayNG batch-imports the clipboard with lines(), so the old
+  // space-separated single line parsed as one corrupt config.
+  const quoteBody = `<code>${configs.map(url => htmlEscape(url)).join('\n')}</code>`;
+  const header = [
+    `<b>${em} Z Filter | ${fa(configs.length)} کانفیگ رایگان</b>`,
+    `📅 ${dateLabel}`,
+    ...(placeLine ? [placeLine] : []),
+  ].join('\n');
   const parts = [
-    `<b>${em} Z FILTER · ${fa(configs.length)} کانفیگ</b>  ·  ${dateLabel}`,
-    placeLine,
-    '🔹 سرورها عمومی‌اند؛ کیفیت اتصال در هر اپراتور فرق می‌کند.',
+    header,
+    '👇 برای کپی، روی کانفیگ‌ها بزنید؛ همه با هم کپی می‌شوند:',
     `<blockquote expandable>${quoteBody}</blockquote>`,
+    `📲 برای نصب برنامه‌های مورد نیاز به <a href="https://t.me/${BOT_USERNAME}">ربات Z Filter</a> مراجعه کنید.`,
+    '🔹 سرورها عمومی‌اند؛ برای اطلاعات حساس از آن‌ها استفاده نکنید.',
     '@Zfilterng  #ZFilter  #کانفیگ_رایگان',
   ].filter(Boolean);
   return parts.join('\n\n');
 }
 
-export function keyboard() {
-  return [[
-    { text: '🎁 دریافت کانفیگ رایگان', url: `https://t.me/${BOT_USERNAME}?start=free` },
-    { text: 'ارسال به دوستان', url: 'https://t.me/share/url?url=https%3A%2F%2Ft.me%2FZfilterng&text=Z%20Filter%20%7C%20%DA%A9%D8%A7%D9%86%D9%81%DB%8C%AF%20%D8%B1%D8%A7%DB%8C%DA%AF%D8%A7%D9%86%D8%8C%20%D9%87%D8%B1%20%D8%B1%D9%88%D8%B2' },
-  ]];
+function b64urlUtf8(value) {
+  const bytes = new TextEncoder().encode(value);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+// دکمه‌های ایمپورت مستقیم همه‌ی کانفیگ‌های پست با یک ضربه به هر برنامه،
+// از مسیر HTTPS ورکر (/go) چون دکمه‌ی اینلاین تلگرام فقط https قبول می‌کند.
+// Payload همه‌ی لینک‌ها با خط جدید جدا می‌شود تا v2rayNG/V2Box هر ۶ را
+// در یک بار ایمپورت کنند.
+export function keyboard(configs = [], origin = WORKER_ORIGIN_FALLBACK) {
+  const base = String(origin || WORKER_ORIGIN_FALLBACK).replace(/\/+$/, '');
+  const rows = [];
+  if (configs.length) {
+    const u = b64urlUtf8(configs.join('\n'));
+    rows.push([
+      { text: '📲 ایمپورت همه · v2rayNG', url: `${base}/go?app=v2rayng&u=${u}` },
+      { text: '📦 ایمپورت همه · V2Box', url: `${base}/go?app=v2box&u=${u}` },
+    ]);
+  }
+  rows.push([
+    { text: '🎁 دریافت از ربات', url: `https://t.me/${BOT_USERNAME}?start=free` },
+    { text: '↗️ اشتراک‌گذاری', url: 'https://t.me/share/url?url=https%3A%2F%2Ft.me%2FZfilterng&text=Z%20Filter%20%7C%20%DA%A9%D8%A7%D9%86%D9%81%DB%8C%DA%AF%20%D8%B1%D8%A7%DB%8C%DA%AF%D8%A7%D9%86%D8%8C%20%D9%87%D8%B1%20%D8%B1%D9%88%D8%B2' },
+  ]);
+  return rows;
+}
+
+// دکمه‌های ایمپورت همه‌ی کانفیگ‌های یک بچ در ربات (خصوصی) با یک ضربه برای هر برنامه.
+export function allImportKeyboard(urls = [], origin = WORKER_ORIGIN_FALLBACK) {
+  const base = String(origin || WORKER_ORIGIN_FALLBACK).replace(/\/+$/, '');
+  if (!urls.length) return [[{ text: '🎁 کانفیگ بعدی', callback_data: 'more' }]];
+  const u = b64urlUtf8(urls.join('\n'));
+  return [
+    [
+      { text: '📲 ایمپورت همه · v2rayNG', url: `${base}/go?app=v2rayng&u=${u}` },
+      { text: '📦 ایمپورت همه · V2Box', url: `${base}/go?app=v2box&u=${u}` },
+    ],
+    [{ text: '🎁 بعدی‌ها', callback_data: 'more' }],
+  ];
 }

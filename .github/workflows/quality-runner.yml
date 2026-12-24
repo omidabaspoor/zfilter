@@ -1,8 +1,9 @@
 name: Quality probe
 
 on:
+  # Stagger runs away from the top of the hour; GitHub may delay schedules under load.
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
 
 permissions:

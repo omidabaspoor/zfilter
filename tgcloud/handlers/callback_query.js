@@ -1,7 +1,7 @@
-import { api, kv } from 'sdk';
+import { api, kv, getOrigin } from 'sdk';
 import { adminsGet, adminsPut, poolIndex, readyGet, userGet, userPut, statGet, statPut, bumpReq, countersGet, countersPut } from '../lib/store.js';
 import { OPERATORS, operatorKeyboard, startKeyboard, appsKeyboard, appPlatformKeyboard, guideKeyboard, opLabel, pickBatch, importKeyboard, verdictKeyboard } from '../lib/users.js';
-import { rename, htmlEscape, fa, todayJalali, BATCH_SIZE, CHANNEL_USERNAME, CHAT_ID } from '../lib/parse.js';
+import { rename, htmlEscape, fa, todayJalali, BATCH_SIZE, CHANNEL_USERNAME, CHAT_ID, allImportKeyboard } from '../lib/parse.js';
 import { postToChannel } from '../lib/channel.js';
 import { runHarvest } from '../lib/harvest.js';
 import { panelText, panelKeyboard, statsText } from './message.js';
@@ -90,9 +90,13 @@ function configText(row, i, total, op) {
   const place = htmlEscape(row.country || 'موقعیت نامشخص');
   const kind = htmlEscape(row.sec || 'سرور');
   return [
-    `⚡ <b>Z FILTER · سرور ${fa(i + 1)} از ${fa(total)}</b>`,
-    `🌍 ${place}  ·  🔐 ${kind}`,
-    `📶 ${htmlEscape(opLabel(op))}  ·  ${todayJalali()}`,
+    `⚡ <b>سرور ${fa(i + 1)} از ${fa(total)} | Z Filter</b>`,
+    `🌍 ${place}`,
+    `🔐 ${kind}`,
+    `📶 ${htmlEscape(opLabel(op))}`,
+    `📅 ${todayJalali()}`,
+    '',
+    '👇 برای کپی، روی کانفیگ بزنید:',
     `<blockquote expandable><code>${htmlEscape(link)}</code></blockquote>`,
   ].join('\n');
 }
@@ -159,6 +163,16 @@ async function sendFour(userId, op) {
     const r = await sendOne(userId, picked[i], i, picked.length, op);
     if (!r.ok) { lastErr = r.err || '؟'; break; }
     sent++;
+  }
+  if (sent) {
+    const urls = picked.slice(0, sent).map((r, i) => rename(r.url, i, picked.length));
+    await api.sendMessage({
+      chat_id: userId,
+      text: `📲 <b>هر ${fa(sent)} کانفیگ آماده‌ست</b>\nبا یک دکمه همه رو تو برنامه وارد کن:`,
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+      reply_markup: { inline_keyboard: allImportKeyboard(urls, getOrigin()) },
+    }).catch(() => {});
   }
   if (!sent) {
     await api.sendMessage({

@@ -226,11 +226,17 @@ export default {
           target = new TextDecoder().decode(Uint8Array.from(atob(padded), c => c.charCodeAt(0)));
         } catch { /* خراب */ }
         if (!/^(vless|vmess|trojan|ss|ssr|hysteria2?|hy2|tuic|warp|anytls):/.test(target)) return new Response('bad link', { status: 400 });
+        // v2rayNG's handler calls Uri.getQueryParameter (decodes once) and then
+        // URLDecoder.decode again. Double-encode only that app's payload so the
+        // exact original share URI reaches importBatchConfig; other apps decode once.
         const enc = encodeURIComponent(target);
+        const v2rayngEnc = encodeURIComponent(enc);
         const destinations = {
-          v2rayng: 'v2rayng://install-config/?url=' + enc,
+          v2rayng: 'v2rayng://install-config/?url=' + v2rayngEnc,
           v2box: 'v2box://install-config?url=' + enc,
-          hiddify: 'hiddify://install-config?url=' + enc,
+          // Hiddify LinkParser.deep: the import/ form rebuilds the nested link
+          // from Uri.path + "?" + Uri.query, so the target must stay unencoded.
+          hiddify: 'hiddify://import/' + target,
         };
         const dest = destinations[app];
         if (!dest) return new Response('unknown app', { status: 400 });
@@ -283,8 +289,10 @@ export default {
       if (u.pathname === '/quality/next' && req.method === 'GET') {
         if (!qualityAuthorized(req, env)) return json({ error: 'unauthorized' }, 401);
         if (!env.QUALITY_DB) return json({ error: 'quality_db_not_configured' }, 503);
+        const status = u.searchParams.get('status') === 'active' ? ['active'] : ['candidate', 'dead'];
         const rows = await claimQualityBatch(env.QUALITY_DB, {
           limit: Math.min(40, Math.max(1, Number(u.searchParams.get('limit')) || 20)),
+          statuses: status,
         });
         return json({ rows });
       }
@@ -302,6 +310,8 @@ export default {
           at: Math.floor(Date.now() / 1000),
           checked: result.updated,
           activated: result.activated,
+          activeRechecked: result.activeRechecked,
+          deactivated: result.deactivated,
           active: ready.length,
           engine: 'sing-box+xray',
         }).catch(() => {});

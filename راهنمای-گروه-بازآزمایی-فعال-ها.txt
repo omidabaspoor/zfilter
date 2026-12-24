@@ -1,0 +1,42 @@
+گروه مستقل بازآزمایی کانفیگ‌های فعال — راهنمای موبایل
+
+طراحی:
+- Quality probe اصلی: candidate/dead را تست می‌کند؛ دیگر active را claim نمی‌کند.
+- Active config recheck: فقط activeهای موعدرسیده را می‌گیرد، در batchهای ۴۰تایی تا تمام dueها؛ sing-box و Xray را اجرا می‌کند و نتیجه را به Worker گزارش می‌دهد.
+- Worker/D1: انتخاب صف، وضعیت فعال/غیرفعال و فهرست آماده‌ی ربات را نگه می‌دارد.
+- هر active پس از نتیجه‌ی تست، next_check_at را ۶ ساعت جلو می‌برد. شکستِ بازتست آن را از ready فعال خارج می‌کند؛ پس از چند شکست پیاپی dead می‌شود.
+- داشبورد پس از deploy، تعداد فعال‌های بازتست‌شده و خارج‌شده را نیز نشان می‌دهد.
+
+فایل‌های پروژه:
+- index.js
+- tgcloud/lib/quality_db.js
+- tgcloud/lib/admin_page.js
+- scripts/active-recheck.mjs
+- .github/workflows/active-recheck.yml
+- .github/workflows/deploy-worker.yml
+- tests/quality-state.test.js (برای تست؛ باید همراه تغییرات برود)
+
+ترتیب لازم:
+۱) همه‌ی فایل‌های بالا را به مسیر دقیقشان در مخزن GitHub و شاخه‌ی main اضافه/جایگزین و commit کن. فقط workflow جدید را اضافه نکن؛ index.js و quality_db.js هم تغییر کرده‌اند و باید روی Worker deploy شوند.
+۲) در GitHub → Settings → Secrets and variables → Actions، دو secret برای دیپلوی بساز:
+   CLOUDFLARE_API_TOKEN — توکن Cloudflare با حداقل Account > Workers Scripts > Edit
+   CLOUDFLARE_ACCOUNT_ID — شناسه‌ی اکانت Cloudflare
+   مقادیر را در چت نفرست.
+۳) در GitHub → Actions → Deploy Cloudflare Worker → Run workflow اجرا کن. این workflow اول npm test می‌زند و فقط اگر تست‌ها سبز شوند Worker را deploy می‌کند. منتظر پایان سبز بمان.
+۴) سپس یک job جدا در cron-job.org بساز تا Active config recheck را هر ساعت dispatch کند:
+   URL: https://api.github.com/repos/omidabaspoor/zfilter/actions/workflows/active-recheck.yml/dispatches
+   Method: POST
+   Body: {"ref":"main"}
+   Headers:
+     Accept: application/vnd.github+json
+     Content-Type: application/json
+     X-GitHub-Api-Version: 2022-11-28
+     Authorization: Bearer <همان Fine-grained GitHub PAT با Actions: Read and write>
+   زمان‌بندی: هر ساعت، timezone Asia/Tehran.
+   کلید API خود cron-job.org را در درخواست خروجی به GitHub نگذار؛ آن کلید فقط برای مدیریت خود cron-job.org است.
+۵) یک Test Run بزن؛ خطای 403/401 یعنی توکن GitHub، repo access یا Actions:write درست نیست. بعد از موفقیت، در Actions باید اجرای Active config recheck با event=workflow_dispatch بیاید.
+
+تأیید عملی:
+- هر اجرای active workflow، activeهای موعدرسیده را فقط در همین گروه می‌گیرد؛ تا سقف ۴۰ ردیف در هر batch و تا خالی‌شدن صف due.
+- در پنل عملیات، آخرین دور تست باید «فعال بازتست» و «خارج‌شده» نشان دهد. این اعداد پس از deploy نسخه‌ی جدید دیده می‌شوند.
+- بازتست را قبل از دیپلوی Worker اجرا نکن؛ نسخه‌ی قبلی API، status=active را جدا نمی‌کند.

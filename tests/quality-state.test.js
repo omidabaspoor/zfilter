@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateQualityState, knownQualityHashes, recordQualityResults, qualityReadyRows } from '../tgcloud/lib/quality_db.js';
+import { evaluateQualityState, knownQualityHashes, recordQualityResults, qualityReadyRows, claimQualityBatch } from '../tgcloud/lib/quality_db.js';
 
 const base = {
   last_checked_at: 0, last_success_at: 0,
@@ -71,9 +71,54 @@ test('loads reports with one D1 read, deduplicates hashes and batches writes', a
   };
   const report = { hash, singbox:'pass', xray:'unsupported', latency_ms:50 };
   const out = await recordQualityResults(db, [report, report], 100_000);
-  assert.deepEqual(out, { received:1, updated:1, activated:0 });
+  assert.deepEqual(out, { received:1, updated:1, activated:0, activeRechecked:0, deactivated:0 });
   assert.equal(selectCalls, 1);
   assert.equal(writeCount, 1);
+});
+
+test('the regular candidate queue excludes active rows after separation', async () => {
+  const captured = [];
+  const db = { prepare(sql) { return { bind(...values) { captured.push({ sql, values }); return { async all() { return { results: [] }; } }; } }; } };
+  assert.deepEqual(await claimQualityBatch(db, { now:1_800_000_000, limit:40 }), []);
+  assert.match(captured[0].sql, /WHERE status IN \(\?,\?\)/);
+  assert.deepEqual(captured[0].values, ['candidate', 'dead', 1_800_000_000, 1_800_000_000, 120]);
+});
+
+test('claims only the requested status group for dedicated active rechecks', async () => {
+  const now = 1_800_000_000;
+  const row = { hash:'c'.repeat(32), url:'vless://x', status:'active', last_checked_at:now - 21_600 };
+  const captured = [];
+  const db = {
+    prepare(sql) {
+      return { bind(...values) {
+        captured.push({ sql, values });
+        return { async all() { return { results: [row] }; } };
+      } };
+    },
+    async batch() { return []; },
+  };
+  const rows = await claimQualityBatch(db, { now, limit:40, statuses:['active'] });
+  assert.equal(rows.length, 1);
+  assert.match(captured[0].sql, /WHERE status IN \(\?\)/);
+  assert.deepEqual(captured[0].values, ['active', now, now, 120]);
+});
+
+test('counts active rechecks and reports a failed active row as deactivated', async () => {
+  const hash = 'b'.repeat(32);
+  const now = 1_800_000_000;
+  const old = { hash, status:'active', last_success_at:now - 21_600, last_checked_at:now - 21_600,
+    singbox_state:'pass', xray_state:'pass', singbox_passes:2, xray_passes:2, consecutive_failures:0 };
+  const db = {
+    prepare(sql) {
+      return { bind() {
+        if (sql.includes('SELECT hash,status')) return { async all() { return { results: [old] }; } };
+        return { sql };
+      } };
+    },
+    async batch(items) { return items.map(() => ({ meta: { changes: 1 } })); },
+  };
+  const out = await recordQualityResults(db, [{ hash, singbox:'pass', xray:'fail', latency_ms:60 }], now);
+  assert.deepEqual(out, { received:1, updated:1, activated:0, activeRechecked:1, deactivated:1 });
 });
 
 test('clamps untrusted latency and strips unsafe diagnostic text', () => {

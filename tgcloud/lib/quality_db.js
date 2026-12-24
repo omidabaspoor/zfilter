@@ -54,20 +54,23 @@ export async function insertQualityCandidates(db, rows) {
   return inserted;
 }
 
-export async function claimQualityBatch(db, { now = Math.floor(Date.now() / 1000), limit = 20, leaseSeconds = 300 } = {}) {
+export async function claimQualityBatch(db, { now = Math.floor(Date.now() / 1000), limit = 20, leaseSeconds = 300, statuses = ['candidate', 'dead'] } = {}) {
   if (!db) throw new Error('quality_db_unavailable');
+  const allowed = new Set(['candidate', 'active', 'dead']);
+  const selected = [...new Set(statuses)].filter(status => allowed.has(status));
+  if (!selected.length) return [];
   const safeLimit = Math.max(1, Math.min(40, Number(limit) || 20));
   const { results = [] } = await db.prepare(`
     SELECT hash,url,protocol,source,country,security,status,created_at,
       singbox_state,xray_state,singbox_passes,xray_passes,total_checks,last_checked_at
     FROM quality_candidates
-    WHERE status IN ('candidate','active','dead')
+    WHERE status IN (${selected.map(() => '?').join(',')})
       AND next_check_at <= ? AND claim_until <= ?
     ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'candidate' THEN 1 ELSE 2 END,
       CASE WHEN total_checks > 0 THEN 0 ELSE 1 END,
       next_check_at ASC, created_at DESC
     LIMIT ?
-  `).bind(now, now, safeLimit * 3).all();
+  `).bind(...selected, now, now, safeLimit * 3).all();
   if (!results.length) return [];
   const eligible = results.filter(r => now - (r.last_checked_at || 0) >= 60).slice(0, safeLimit);
   if (!eligible.length) return [];
@@ -121,11 +124,17 @@ export async function recordQualityResults(db, reports, now = Math.floor(Date.no
   const oldByHash = new Map(oldRows.map(row => [row.hash, row]));
   const updates = [];
   let activated = 0;
+  let activeRechecked = 0;
+  let deactivated = 0;
   for (let i = 0; i < clean.length; i++) {
     const r = clean[i], old = oldByHash.get(r.hash);
     if (!old) continue;
     const state = evaluateQualityState(old, r, now);
     if (state.trusted) activated++;
+    if (old.status === 'active') {
+      activeRechecked++;
+      if (state.status !== 'active') deactivated++;
+    }
     updates.push(db.prepare(`
       UPDATE quality_candidates SET status=?,next_check_at=?,claim_until=0,last_checked_at=?,last_success_at=?,
         singbox_state=?,xray_state=?,singbox_passes=?,xray_passes=?,consecutive_failures=?,
@@ -133,7 +142,7 @@ export async function recordQualityResults(db, reports, now = Math.floor(Date.no
     `).bind(state.status, state.nextCheck, now, state.lastSuccess, state.sb, state.xr, state.sbPasses, state.xrPasses, state.consecutiveFailures, state.latency, state.reason, r.hash));
   }
   if (updates.length) await db.batch(updates);
-  return { received: clean.length, updated: updates.length, activated };
+  return { received: clean.length, updated: updates.length, activated, activeRechecked, deactivated };
 }
 
 export async function qualityReadyRows(db, now = Math.floor(Date.now() / 1000), limit = 300) {
